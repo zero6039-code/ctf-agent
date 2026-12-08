@@ -28,3 +28,5 @@ src-tauri/target
 *.njsproj
 *.sln
 *.sw?
+src_backup_*
+*_backup_*

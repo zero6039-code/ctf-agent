@@ -1,0 +1,119 @@
+import { useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { Agent, Session, WorkspaceMount, ExecMode, DockerNetwork } from "../types";
+import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
+import { normalizeSessions, makeSession } from "../utils/session";
+import { DEFAULT_AGENTS, DEFAULT_WORKSPACE_MOUNT } from "../constants";
+
+type ConfigProps = {
+  agents: Agent[]; setAgents: React.Dispatch<React.SetStateAction<Agent[]>>;
+  sessions: Session[]; setSessions: (updater: React.SetStateAction<Session[]>) => void;
+  activeSessionId: string; setActiveSessionId: (v: string) => void;
+  workspaceMount: WorkspaceMount; setWorkspaceMount: React.Dispatch<React.SetStateAction<WorkspaceMount>>;
+  execMode: ExecMode; setExecMode: (v: ExecMode) => void;
+  dockerNetwork: DockerNetwork; setDockerNetwork: (v: DockerNetwork) => void;
+};
+
+export function useAppConfig(props: ConfigProps) {
+  const { agents, setAgents, sessions, setSessions, activeSessionId, setActiveSessionId, workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork } = props;
+
+  useEffect(() => {
+    (async () => {
+      let loaded = false;
+      if (!(window as any).__TAURI_INTERNALS__) {
+        console.warn("⚠️ 当前非 Tauri 环境（缺少 __TAURI_INTERNALS__），跳过读取后端配置，直接使用默认配置。");
+        loaded = true;
+      } else {
+        try {
+          const saved = await invoke<string | null>("load_app_config");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed?.agents)) {
+            const migrated = parsed.agents.map((a: any) => {
+              const next = { ...a };
+              if (next?.id === "leader") {
+                if (typeof next?.name === "string" && (next.name.includes("总控台") || next.name.includes("控制台") || String(next.name).toLowerCase().includes("leader"))) next.name = "指挥官";
+                const sp = String(next.systemPrompt || "");
+                if (!sp || sp.includes("总控台") || String(next.name).toLowerCase().includes("leader") || !sp.includes("禁止用它搜索具体靶机 flag") || !sp.includes("遇到CTF题目不确定答案先 web_search")) next.systemPrompt = LEADER_PROMPT;
+              } else {
+                const sp = String(next.systemPrompt || "");
+                if (!sp || sp.includes("收到 Leader") || sp.toLowerCase().includes("leader") || (!sp.includes("沙盒通常不是 root") && !sp.includes("命令失败/超时/无输出时也必须 report") && sp.includes("你是执行 Agent"))) next.systemPrompt = WORKER_PROMPT;
+                if (typeof next?.name === "string") next.name = next.name.replace(/Leader/g, "指挥官");
+              }
+              return next;
+            });
+            setAgents(migrated);
+          }
+          const ns = normalizeSessions(parsed?.sessions);
+          if (ns) {
+            const migratedSessions = ns.map(sess => {
+              const chats = { ...(sess.chats || {}) };
+              const leaderChat = [...(chats.leader || [])];
+              if (leaderChat[0] && typeof leaderChat[0].content === "string") {
+                const c = leaderChat[0].content;
+                if (c.includes("你好，指挥官") || c.includes("我是 Leader") || c.includes("总控台") || c.includes("控制台") || c.toLowerCase().includes("leader")) {
+                  leaderChat[0] = { ...leaderChat[0], content: "你好，总指挥官。我是指挥官，负责任务拆解、派单、联网搜索和汇总简报。告诉我目标即可。" };
+                  chats.leader = leaderChat;
+                }
+              }
+              const g = [...(chats.group_chat || [])];
+              if (g[0] && typeof g[0].content === "string") {
+                const gc = g[0].content;
+                if (gc.toLowerCase().includes("leader") || gc.includes("派单") || gc.includes("群聊已就绪")) {
+                  g[0] = { ...g[0], content: "群聊已就绪。指挥官负责派单/联网搜索/汇总；Worker 负责执行、回报、协作排障。输入 /tools 可看工具建议。" };
+                  chats.group_chat = g;
+                }
+              }
+              for (const k of Object.keys(chats)) {
+                chats[k] = (chats[k] || []).map((m:any) => {
+                  if (m && typeof m.content === "string" && m.content.includes("Leader")) {
+                    return { ...m, content: m.content.replace(/Leader/g, "指挥官") };
+                  }
+                  return m;
+                });
+              }
+              const loadedAgents = Array.isArray(parsed?.agents) ? parsed.agents : [];
+              for (const a of loadedAgents) {
+                if (a?.id && !chats[a.id]) {
+                  chats[a.id] = [{ role: "assistant", kind: "chat", content: a.role === "leader" ? "你好，总指挥官。我是指挥官，负责任务拆解、派单、联网搜索和汇总简报。告诉我目标即可。" : `我是 ${a.name || a.id}，待命中。` }];
+                }
+              }
+              if (!chats["group_chat"]) chats["group_chat"] = [{ role: "assistant", kind: "chat", from: "system", content: "群聊已就绪。指挥官负责派单/联网搜索/汇总；Worker 负责执行、回报、协作排障。输入 /tools 可看工具建议。" }];
+              return { ...sess, chats, tasks: Array.isArray((sess as any).tasks) ? (sess as any).tasks : [] };
+            });
+            setSessions(migratedSessions);
+            const savedActive = typeof parsed?.activeSessionId === "string" ? parsed.activeSessionId : "";
+            setActiveSessionId(migratedSessions.some((s: Session) => s.id === savedActive) ? savedActive : migratedSessions[0].id);
+          } else {
+            const legacyChats = parsed?.chats && typeof parsed.chats === "object" ? parsed.chats : null;
+            const s = makeSession("HTB: Lame");
+            if (legacyChats) s.chats = legacyChats as any;
+            setSessions([s]); setActiveSessionId(s.id);
+          }
+          const wm = parsed?.workspaceMount;
+          if (wm && typeof wm === "object") setWorkspaceMount({ enabled: !!wm.enabled, hostPath: typeof wm.hostPath === "string" ? wm.hostPath : "" });
+          const em = parsed?.execMode;
+          if (em === "docker" || em === "wsl" || em === "windows") setExecMode(em);
+          const dn = parsed?.dockerNetwork;
+          if (dn === "bridge" || dn === "host") setDockerNetwork(dn);
+          loaded = true;
+        }
+        } catch (e) { console.warn("读取本地配置失败，回退 localStorage", e); }
+      }
+      if (!loaded) {
+        const legacy = localStorage.getItem("ctf_agents_config");
+        if (legacy) { try { const parsed = JSON.parse(legacy); if (Array.isArray(parsed)) setAgents(parsed.map((a: any) => (a?.id === "leader" ? { ...a, name: "指挥官" } : a))); } catch {} }
+      }
+    })();
+  }, []);
+
+  const persistConfig = async (nextAgents = agents, nextSessions = sessions, nextActive = activeSessionId, nextMount = workspaceMount, nextExecMode = execMode, nextDockerNetwork = dockerNetwork) => {
+    const payload = JSON.stringify({ agents: nextAgents, sessions: nextSessions, activeSessionId: nextActive, workspaceMount: nextMount, execMode: nextExecMode, dockerNetwork: nextDockerNetwork });
+    if ((window as any).__TAURI_INTERNALS__) {
+      await invoke("save_app_config", { content: payload });
+    }
+    localStorage.setItem("ctf_agents_config", JSON.stringify(nextAgents));
+  };
+
+  return { persistConfig };
+}

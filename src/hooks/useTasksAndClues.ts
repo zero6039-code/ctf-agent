@@ -1,8 +1,8 @@
 import type { Session, TaskItem, ClueItem } from "../types";
 import { nowId } from "../utils/id";
+import { applyTaskPatch, normalizeTaskStatus } from "../utils/tasks";
 
 export function useTasksAndClues(
-  sessions: Session[],
   setSessions: (updater: React.SetStateAction<Session[]>) => void
 ) {
   const updateTasks = (sessionId: string, updater: (tasks: TaskItem[]) => TaskItem[]) => {
@@ -18,10 +18,10 @@ export function useTasksAndClues(
       const now = Date.now();
       if (task.id) {
         const idx = tasks.findIndex(t => t.id === task.id);
-        if (idx >= 0) { tasks[idx] = { ...tasks[idx], ...task, updatedAt: now } as TaskItem; return tasks.filter(t => t.status !== "done"); }
+        if (idx >= 0) { tasks[idx] = applyTaskPatch(tasks[idx], task, now); return tasks.filter(t => t.status !== "done"); }
       }
       const id = task.id || nowId("task");
-      tasks.unshift({ id, title: task.title || "未命名任务", status: (task.status as any) || "pending", assignee: task.assignee, notes: task.notes, createdAt: now, updatedAt: now });
+      tasks.unshift({ id, title: task.title || "未命名任务", status: normalizeTaskStatus(task.status), assignee: task.assignee, notes: task.notes, createdAt: now, updatedAt: now });
       return tasks.filter(t => t.status !== "done");
     });
   };

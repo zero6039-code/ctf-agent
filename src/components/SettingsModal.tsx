@@ -1,6 +1,18 @@
 import type { Agent, ExecMode, DockerNetwork, WorkspaceMount } from "../types";
 import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
 import { cardStyle, btnStyle, inputStyle } from "../styles";
+import { splitKeys } from "../utils/keyPool";
+import {
+  PROVIDER_PRESETS,
+  providerForBaseUrl,
+  modelBelongsToProvider,
+  keyProviderWarning,
+  resolveBackupKey,
+  type ProviderPreset,
+} from "../utils/providers";
+
+const chipStyle = { ...btnStyle, padding: "3px 8px", fontSize: 11, lineHeight: 1.2 };
+const hintStyle = { fontSize: 11, color: "#8f8f9a", lineHeight: 1.5 };
 
 type Props = {
   isSettingsOpen: boolean;
@@ -13,95 +25,228 @@ type Props = {
   setDockerNetwork: (n: DockerNetwork) => void;
   workspaceMount: WorkspaceMount;
   setWorkspaceMount: React.Dispatch<React.SetStateAction<WorkspaceMount>>;
+  backupKeys: string[];
+  setBackupKeys: React.Dispatch<React.SetStateAction<string[]>>;
   handleSaveConfig: () => Promise<void>;
 };
 
 export default function SettingsModal(props: Props) {
-  const { isSettingsOpen, setIsSettingsOpen, agents, setAgents, execMode, setExecMode, dockerNetwork, setDockerNetwork, workspaceMount, setWorkspaceMount, handleSaveConfig } = props;
+  const { isSettingsOpen, setIsSettingsOpen, agents, setAgents, execMode, setExecMode, dockerNetwork, setDockerNetwork, workspaceMount, setWorkspaceMount, backupKeys, setBackupKeys, handleSaveConfig } = props;
   if (!isSettingsOpen) return null;
+
   const updateAgentField = (id: string, field: keyof Agent, value: string) => {
     setAgents(prev => prev.map(a => (a.id === id ? { ...a, [field]: value } : a)));
   };
+
+  // Base URL 变化时动态切换供应商：只有“旧模型明确属于旧供应商、且不属于新供应商”时才自动换模型，
+  // 用户自己填的自定义模型名不会被覆盖。
+  const handleBaseUrlChange = (agent: Agent, value: string) => {
+    const prevProvider = providerForBaseUrl(agent.baseUrl);
+    const nextProvider = providerForBaseUrl(value);
+    setAgents(prev => prev.map(a => {
+      if (a.id !== agent.id) return a;
+      let model = a.model;
+      if (nextProvider.known && nextProvider.defaultModel && nextProvider.id !== prevProvider.id) {
+        const fitsNext = modelBelongsToProvider(model, nextProvider);
+        const fitsPrev = prevProvider.known && modelBelongsToProvider(model, prevProvider);
+        if (!model.trim() || (fitsPrev && !fitsNext)) model = nextProvider.defaultModel;
+      }
+      return { ...a, baseUrl: value, model };
+    }));
+  };
+
+  // 点击供应商按钮属于明确选择：Base URL 和推荐模型一起切换。
+  const applyProvider = (agent: Agent, provider: ProviderPreset) => {
+    setAgents(prev => prev.map(a => {
+      if (a.id !== agent.id) return a;
+      const model = modelBelongsToProvider(a.model, provider) ? a.model : provider.defaultModel;
+      return { ...a, baseUrl: provider.baseUrl, model };
+    }));
+  };
+
   const uniqueAgents = Array.from(new Map(agents.map((a: any) => [a.id, a])).values()) as Agent[];
+
   return (
     <>
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 70 }} onClick={() => setIsSettingsOpen(false)}>
-          <div style={{ width: 860, maxWidth: "calc(100vw - 32px)", maxHeight: "calc(100vh - 32px)", overflowY: "auto", ...cardStyle, padding: 18 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+      <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 70 }} onClick={() => setIsSettingsOpen(false)}>
+        <div style={{ width: 900, maxWidth: "calc(100vw - 32px)", maxHeight: "calc(100vh - 32px)", overflowY: "auto", ...cardStyle, padding: 18 }} onClick={(e) => e.stopPropagation()}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+            <div>
+              <div style={{ fontSize: 20, fontWeight: 700 }}>设置</div>
+              <div style={{ fontSize: 12, color: "#a8a8b3", marginTop: 4 }}>API Key 明文显示（本地自用）。供应商 / 模型推荐 / Key 校验均由 Base URL 实时推导，不需要改配置文件。</div>
+            </div>
+            <button style={btnStyle} onClick={() => setIsSettingsOpen(false)}>关闭</button>
+          </div>
+
+          <div style={{ ...cardStyle, padding: 14, marginBottom: 14, background: "rgba(255,255,255,0.03)" }}>
+            <div style={{ fontWeight: 600, marginBottom: 8 }}>执行环境 / 沙盒模式</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div>
-                <div style={{ fontSize: 20, fontWeight: 700 }}>设置</div>
-                <div style={{ fontSize: 12, color: "#a8a8b3", marginTop: 4 }}>API Key 明文显示（本地自用）。配置会持久化保存。</div>
+                <label style={{ fontSize: 12, color: "#a8a8b3" }}>命令执行模式</label>
+                <select style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginTop: 4 }} value={execMode} onChange={(e) => setExecMode(e.target.value as ExecMode)}>
+                  <option value="docker">docker（容器沙盒，默认隔离）</option>
+                  <option value="wsl">wsl（直接用 WSL Linux 环境）</option>
+                  <option value="windows">windows（PowerShell）</option>
+                </select>
               </div>
-              <button style={btnStyle} onClick={() => setIsSettingsOpen(false)}>关闭</button>
-            </div>
-
-            <div style={{ ...cardStyle, padding: 14, marginBottom: 14, background: "rgba(255,255,255,0.03)" }}>
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>执行环境 / 沙盒模式</div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-                <div>
-                  <label style={{ fontSize: 12, color: "#a8a8b3" }}>命令执行模式</label>
-                  <select style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginTop: 4 }} value={execMode} onChange={(e) => setExecMode(e.target.value as ExecMode)}>
-                    <option value="docker">docker（容器沙盒，默认隔离）</option>
-                    <option value="wsl">wsl（直接用 WSL Linux 环境）</option>
-                    <option value="windows">windows（PowerShell）</option>
-                  </select>
-                </div>
-                <div>
-                  <label style={{ fontSize: 12, color: "#a8a8b3" }}>Docker 网络模式（仅 docker 模式）</label>
-                  <select style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginTop: 4 }} value={dockerNetwork} onChange={(e) => setDockerNetwork(e.target.value as DockerNetwork)} disabled={execMode !== "docker"}>
-                    <option value="bridge">bridge（默认）</option>
-                    <option value="host">host（更容易继承宿主机/VPN 路由，Linux 下）</option>
-                  </select>
-                </div>
-              </div>
-              <div style={{ fontSize: 12, color: "#9a9aa6", marginTop: 8, lineHeight: 1.6 }}>
-                建议：你的 CTF 工具主要在 WSL，且 HTB VPN 在宿主机 OpenVPN Connect 时，可优先试 <b>wsl</b> 模式；若必须用容器再试 <b>docker + host</b>。<br/>
-                注意：Windows 上 Docker Desktop 的网络与宿主机 VPN 路由不一定互通；不同模式的工具可见性也不同。
+              <div>
+                <label style={{ fontSize: 12, color: "#a8a8b3" }}>Docker 网络模式（仅 docker 模式）</label>
+                <select style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginTop: 4 }} value={dockerNetwork} onChange={(e) => setDockerNetwork(e.target.value as DockerNetwork)} disabled={execMode !== "docker"}>
+                  <option value="bridge">bridge（默认）</option>
+                  <option value="host">host（更容易继承宿主机/VPN 路由，Linux 下）</option>
+                </select>
               </div>
             </div>
-
-            <div style={{ ...cardStyle, padding: 14, marginBottom: 14, background: "rgba(255,255,255,0.03)" }}>
-              <div style={{ fontWeight: 600, marginBottom: 8 }}>共享工作目录（所有 Agent / 所有会话可见）</div>
-              <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
-                <input type="checkbox" checked={workspaceMount.enabled} onChange={(e) => setWorkspaceMount({ ...workspaceMount, enabled: e.target.checked })} />
-                启用宿主机目录挂载到沙盒 /work（docker 模式）
-              </label>
-              <input style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }} value={workspaceMount.hostPath} onChange={(e) => setWorkspaceMount({ ...workspaceMount, hostPath: e.target.value })} placeholder="/home/keane/ctf-shared-workspace" />
-              <div style={{ fontSize: 12, color: "#9a9aa6", marginTop: 8 }}>说明：docker 模式下同一会话共享同一个容器与 /work；wsl/windows 模式不会自动挂载这个目录。</div>
+            <div style={{ fontSize: 12, color: "#9a9aa6", marginTop: 8, lineHeight: 1.6 }}>
+              建议：你的 CTF 工具主要在 WSL，且 HTB VPN 在宿主机 OpenVPN Connect 时，可优先试 <b>wsl</b> 模式；若必须用容器再试 <b>docker + host</b>。<br />
+              注意：Windows 上 Docker Desktop 的网络与宿主机 VPN 路由不一定互通；不同模式的工具可见性也不同。
             </div>
+          </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-              {uniqueAgents.map((agent) => (
+          <div style={{ ...cardStyle, padding: 14, marginBottom: 14, background: "rgba(255,255,255,0.03)" }}>
+            <div style={{ fontWeight: 600, marginBottom: 8 }}>共享工作目录（所有 Agent / 所有会话可见）</div>
+            <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
+              <input type="checkbox" checked={workspaceMount.enabled} onChange={(e) => setWorkspaceMount({ ...workspaceMount, enabled: e.target.checked })} />
+              启用宿主机目录挂载到沙盒 /work（docker 模式）
+            </label>
+            <input style={{ ...inputStyle, width: "100%", boxSizing: "border-box" }} value={workspaceMount.hostPath} onChange={(e) => setWorkspaceMount({ ...workspaceMount, hostPath: e.target.value })} placeholder="/home/keane/ctf-shared-workspace" />
+            <div style={{ fontSize: 12, color: "#9a9aa6", marginTop: 8 }}>说明：docker 模式下同一会话共享同一个容器与 /work；wsl/windows 模式不会自动挂载这个目录。</div>
+          </div>
+
+          <div style={{ ...cardStyle, padding: 14, marginBottom: 14, background: "rgba(255,255,255,0.03)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+              <div style={{ fontWeight: 600 }}>备用 API Key 池（额度用尽时自动接替）</div>
+              <div style={hintStyle}>{backupKeys.filter((k) => k.trim()).length} 个待用</div>
+            </div>
+            <textarea
+              style={{ ...inputStyle, width: "100%", boxSizing: "border-box", minHeight: 96, resize: "vertical", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+              value={backupKeys.join("\n")}
+              onChange={(e) => setBackupKeys(e.target.value.split("\n"))}
+              placeholder={[
+                "nvapi-xxxxxxxx（自动识别 NVIDIA）",
+                "gsk_xxxxxxxx（自动识别 Groq）",
+                "sk-or-xxxxxxxx（自动识别 OpenRouter）",
+                "sk-xxxxxxxx|https://api.deepseek.com/v1|deepseek-chat",
+              ].join("\n")}
+            />
+            <div style={{ ...hintStyle, marginTop: 8 }}>
+              规则：某个 Agent 的模型确认额度用完时，按从上到下的顺序取第一个可用 Key，<b>自动替换该 Agent 的 API Key / Base URL / Model</b> 后继续重试；用掉的 Key 会从池中移除。
+              如果池为空，会在对应 Agent 窗口明确报告“额度已用完”。
+            </div>
+            <div style={{ ...hintStyle, marginTop: 4 }}>
+              nvapi- / gsk_ / sk-or- 前缀可自动推导供应商；sk- 这类通用前缀无法区分供应商，请写成 <code>key|BaseURL|Model</code>。
+            </div>
+            {backupKeys.some((k) => k.trim()) && (
+              <div style={{ display: "grid", gap: 4, marginTop: 8 }}>
+                {backupKeys.map((line, i) => {
+                  if (!line.trim()) return null;
+                  const resolved = resolveBackupKey(line);
+                  return (
+                    <div key={i} style={{ fontSize: 11, lineHeight: 1.5, color: resolved.ok ? "#7fd1a8" : "#ffb95a" }}>
+                      第 {i + 1} 个：{resolved.ok
+                        ? `识别为 ${resolved.providerLabel} · ${resolved.baseUrl} · ${resolved.model}`
+                        : `不可用：${resolved.error}`}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            {uniqueAgents.map((agent) => {
+              const provider = providerForBaseUrl(agent.baseUrl);
+              const keys = splitKeys(agent.apiKey);
+              const warning = keyProviderWarning(agent.baseUrl, keys);
+              const modelFits = modelBelongsToProvider(agent.model, provider);
+              return (
                 <div key={agent.id} style={{ ...cardStyle, padding: 14, background: "rgba(255,255,255,0.03)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                     <div style={{ fontWeight: 700 }}>{agent.name}</div>
                     <div style={{ fontSize: 12, color: "#a8a8b3" }}>{agent.role === "leader" ? "指挥官（可联网搜索/规划监督）" : "Worker（无外网/执行）"}</div>
                   </div>
+
                   <label style={{ fontSize: 12, color: "#a8a8b3" }}>显示名称</label>
                   <input style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 8 }} value={agent.name} onChange={(e) => updateAgentField(agent.id, "name", e.target.value)} />
-                  <label style={{ fontSize: 12, color: "#a8a8b3" }}>Base URL</label>
-                  <input style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 8 }} value={agent.baseUrl} onChange={(e) => updateAgentField(agent.id, "baseUrl", e.target.value)} />
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                    <label style={{ fontSize: 12, color: "#a8a8b3" }}>Base URL</label>
+                    <span style={{ ...hintStyle, color: provider.known ? "#7fd1a8" : "#a8a8b3" }}>
+                      识别为：{provider.label}{provider.known ? ` · 建议 Key 前缀 ${provider.keyPrefixes.join(" / ") || "无"}` : ""}
+                    </span>
+                  </div>
+                  <input
+                    style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 6 }}
+                    value={agent.baseUrl}
+                    onChange={(e) => handleBaseUrlChange(agent, e.target.value)}
+                    placeholder="https://api.groq.com/openai/v1"
+                  />
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                    {PROVIDER_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        style={{ ...chipStyle, borderColor: provider.id === p.id ? "rgba(120,180,255,0.9)" : undefined, background: provider.id === p.id ? "rgba(120,180,255,0.18)" : chipStyle.background }}
+                        onClick={() => applyProvider(agent, p)}
+                        title={`使用 ${p.label} 官方 Base URL 与推荐模型`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
                   <label style={{ fontSize: 12, color: "#a8a8b3" }}>Model</label>
-                  <input style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 8 }} value={agent.model} onChange={(e) => updateAgentField(agent.id, "model", e.target.value)} />
-                  <label style={{ fontSize: 12, color: "#a8a8b3" }}>API Key（明文）</label>
-                  <input style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 8 }} type="text" value={agent.apiKey} onChange={(e) => updateAgentField(agent.id, "apiKey", e.target.value)} placeholder="sk-..." />
-                  <label style={{ fontSize: 12, color: "#a8a8b3" }}>System Prompt</label>
-                  <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", gap:8 }}>
+                  <input
+                    list={`model-options-${agent.id}`}
+                    style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 4 }}
+                    value={agent.model}
+                    onChange={(e) => updateAgentField(agent.id, "model", e.target.value)}
+                    placeholder={provider.defaultModel || "你的服务商支持的模型 ID"}
+                  />
+                  <datalist id={`model-options-${agent.id}`}>
+                    {provider.models.map((m) => <option key={m} value={m} />)}
+                  </datalist>
+                  {provider.known && provider.models.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, alignItems: "center" }}>
+                      <span style={hintStyle}>推荐模型：</span>
+                      {provider.models.slice(0, 4).map((m) => (
+                        <button key={m} style={chipStyle} onClick={() => updateAgentField(agent.id, "model", m)}>{m}</button>
+                      ))}
+                      {!modelFits && provider.defaultModel && (
+                        <span style={{ ...hintStyle, color: "#ffb95a" }}>当前模型可能不属于 {provider.label}，可点上方推荐切换。</span>
+                      )}
+                    </div>
+                  )}
+
+                  <label style={{ fontSize: 12, color: "#a8a8b3" }}>API Key（明文，可填多个，每行一个）</label>
+                  <textarea
+                    style={{ ...inputStyle, width: "100%", boxSizing: "border-box", minHeight: 64, resize: "vertical", marginBottom: 4 }}
+                    value={agent.apiKey}
+                    onChange={(e) => updateAgentField(agent.id, "apiKey", e.target.value)}
+                    placeholder={provider.keyHint || "每行一个 Key（同一 Agent 内自动轮转，不同 Agent 互不共享）"}
+                  />
+                  <div style={{ ...hintStyle, marginBottom: 8 }}>
+                    已识别 {keys.length} 个 Key · 该 Agent 只使用自己的 Key，不会与其他 Agent 混用
+                  </div>
+                  {warning && (
+                    <div style={{ fontSize: 11, color: warning.startsWith("ℹ️") ? "#8fbfe8" : "#ffb95a", lineHeight: 1.5, marginBottom: 8 }}>{warning}</div>
+                  )}
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                     <label style={{ fontSize: 12, color: "#a8a8b3" }}>System Prompt</label>
-                    <button style={{ ...btnStyle, padding:"2px 8px", fontSize:11 }} onClick={() => updateAgentField(agent.id, "systemPrompt", agent.role === "leader" ? LEADER_PROMPT : WORKER_PROMPT)}>填充默认</button>
+                    <button style={{ ...btnStyle, padding: "2px 8px", fontSize: 11 }} onClick={() => updateAgentField(agent.id, "systemPrompt", agent.role === "leader" ? LEADER_PROMPT : WORKER_PROMPT)}>填充默认</button>
                   </div>
                   <textarea style={{ ...inputStyle, width: "100%", boxSizing: "border-box", minHeight: 140, resize: "vertical", marginTop: 4 }} value={agent.systemPrompt || ""} onChange={(e) => updateAgentField(agent.id, "systemPrompt", e.target.value)} placeholder={agent.role === "leader" ? "建议填充默认指挥官提示词（点“填充默认”）" : "建议填充默认 Worker 提示词（点“填充默认”）"} />
                 </div>
-              ))}
-            </div>
+              );
+            })}
+          </div>
 
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
-              <button style={btnStyle} onClick={() => setIsSettingsOpen(false)}>取消</button>
-              <button style={{ ...btnStyle, background: "rgba(120,180,255,0.18)" }} onClick={() => void handleSaveConfig()}>保存配置</button>
-            </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+            <button style={btnStyle} onClick={() => setIsSettingsOpen(false)}>取消</button>
+            <button style={{ ...btnStyle, background: "rgba(120,180,255,0.18)" }} onClick={() => void handleSaveConfig()}>保存配置</button>
           </div>
         </div>
+      </div>
     </>
-
   );
 }

@@ -3,6 +3,7 @@ import Sidebar from "./Sidebar";
 import MessageList from "./MessageList";
 import SettingsModal from "./SettingsModal";
 import DialogBox from "./Dialog";
+import KeyPoolBadge from "./KeyPoolBadge";
 
 export default function MainView(props: any) {
   const {
@@ -16,6 +17,7 @@ export default function MainView(props: any) {
     renameSessionById, requestDeleteSession, agentMenu, setAgentMenu, requestDeleteAgent,
     dialog, setDialog, setSessions, setAgents, persistConfig, confirmDeleteSession,
     isSettingsOpen, setExecMode, setDockerNetwork, setWorkspaceMount, handleSaveConfig,
+    backupKeys, setBackupKeys,
     appWindow, isMaximized, setIsMaximized
   } = props;
 
@@ -140,6 +142,7 @@ export default function MainView(props: any) {
                     <button key={a.id} onClick={() => setActiveTab(a.id)} onContextMenu={(e) => { if (a.id !== "group_chat" && a.id !== "leader" && a.id !== "info") openAgentMenu(e, a.id); }} style={{ background: "transparent", border: "none", borderBottom: isActive ? "2px solid #4d6bfe" : "2px solid transparent", color: isActive ? "#4d6bfe" : (isLoading ? "#80e0a0" : "#8a8a95"), padding: "0 4px", height: "100%", cursor: "pointer", fontSize: 14, fontWeight: isActive ? 600 : 400, display: "flex", alignItems: "center", gap: 6, outline: "none", flexShrink: 0 }}>
                       {a.id === "leader" ? "指挥官" : a.name}
                       {isLoading && <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#80e0a0", animation: "pulse 1.5s infinite" }} />}
+                      {a.baseUrl && <KeyPoolBadge agentId={a.id} baseUrl={a.baseUrl} />}
                     </button>
                   );
                 });
@@ -167,7 +170,7 @@ export default function MainView(props: any) {
             </div>
           ) : (
             <MessageList 
-              activeTab={activeTab} activeSession={activeSession} messages={visibleMessages} agents={agents}
+              activeTab={activeTab} activeSession={activeSession} messages={visibleMessages}
               activeAgentName={agents.find((a: any) => a.id === activeTab)?.name || activeTab} copiedKey={copiedKey} openReasonKeys={openReasonKeys}
               copyText={copyText} toggleReason={toggleReason} deleteMessage={deleteMessage}
               saveAndResend={handleSendPrefill} approvePendingDelete={approvePendingDelete}
@@ -213,7 +216,7 @@ export default function MainView(props: any) {
       )}
 
       <DialogBox dialog={dialog} setDialog={setDialog} sessions={sessions} setSessions={setSessions} agents={agents} setAgents={setAgents} activeSessionId={activeSessionId} workspaceMount={workspaceMount} execMode={execMode} dockerNetwork={dockerNetwork} persistConfig={persistConfig} confirmDeleteSession={confirmDeleteSession} />
-      <SettingsModal isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} agents={agents} setAgents={setAgents} execMode={execMode} setExecMode={setExecMode} dockerNetwork={dockerNetwork} setDockerNetwork={setDockerNetwork} workspaceMount={workspaceMount} setWorkspaceMount={setWorkspaceMount} handleSaveConfig={handleSaveConfig} />
+      <SettingsModal isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} agents={agents} setAgents={setAgents} execMode={execMode} setExecMode={setExecMode} dockerNetwork={dockerNetwork} setDockerNetwork={setDockerNetwork} workspaceMount={workspaceMount} setWorkspaceMount={setWorkspaceMount} backupKeys={backupKeys} setBackupKeys={setBackupKeys} handleSaveConfig={handleSaveConfig} />
     </div>
   );
 }

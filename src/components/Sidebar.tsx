@@ -1,9 +1,8 @@
 import { useEffect } from "react";
-import type { Session, ExecMode, DockerNetwork, WorkspaceMount } from "../types";
 import { IconSettings, IconMore } from "../styles";
 
 export default function Sidebar(props: any) {
-  const { sessions, activeSessionId, setActiveSessionId, openSessionMenu, createNewSession, sandboxSessionId, execMode, dockerNetwork, workspaceMount, setIsSettingsOpen, addAgent } = props;
+  const { sessions, activeSessionId, setActiveSessionId, openSessionMenu, createNewSession, sandboxSessionId, execMode, setIsSettingsOpen, addAgent } = props;
 
   useEffect(() => {
     const style = document.createElement("style");

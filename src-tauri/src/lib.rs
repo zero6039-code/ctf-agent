@@ -40,6 +40,9 @@ struct ApiResponse {
 #[derive(Clone, Serialize)]
 struct StreamPayload {
     pub agent_id: String,
+    // 发起本次请求的会话 ID：前端据此把流式内容写回正确的会话，
+    // 而不是永远写入当前激活会话（避免后台会话串台）。
+    pub session_id: String,
     pub content: String,
     pub reasoning: String,
     pub done: bool,
@@ -99,28 +102,653 @@ fn load_app_config(app: AppHandle) -> Result<Option<String>, String> {
 fn save_app_config(app: AppHandle, content: String) -> Result<(), String> {
     let path = config_path(&app)?;
     std::fs::write(&path, content).map_err(|e| format!("保存配置失败: {}", e))?;
+    // config.json 中明文保存了所有 Agent 的 API Key。Unix 上收紧为仅本人可读写（0600），
+    // 避免同机其他账号或进程读取。
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)) {
+            eprintln!("设置配置权限失败: {}", e);
+        }
+    }
     Ok(())
 }
 
+// 危险命令检测：按 shell 片段/命令位置匹配，避免 "echo confirm" 之类的误报。
+// 覆盖删除文件、磁盘/系统破坏、远程脚本直接执行等场景。
 fn needs_delete_confirmation(command: &str) -> bool {
-    let lower = command.to_lowercase();
-    let patterns = [
-        "rm ",
-        "rm\t",
-        "rmdir ",
-        "rmdir\t",
-        "unlink ",
-        "unlink\t",
-        "shred ",
-        "shred\t",
-        "git clean",
-        " -delete",
-    ];
-    if patterns.iter().any(|p| lower.contains(p)) {
+    needs_delete_confirmation_inner(command, 0)
+}
+
+fn needs_delete_confirmation_inner(command: &str, depth: usize) -> bool {
+    if depth > 3 {
+        // 嵌套过深（多级 shell -c / eval），保守拦截。
         return true;
     }
-    let trimmed = lower.trim();
-    trimmed == "rm" || trimmed == "rmdir" || trimmed == "unlink" || trimmed.starts_with("rm -")
+    let lower = command.to_lowercase();
+
+    // fork bomb: :(){ :|:& };:
+    let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.contains(":|:&") {
+        return true;
+    }
+
+    // curl/wget 管道给解释器直接执行
+    if has_remote_pipe(&lower) {
+        return true;
+    }
+
+    for segment in split_shell_segments(&lower) {
+        let tokens = tokenize_shell(&segment);
+        if tokens.is_empty() {
+            continue;
+        }
+        if segment_is_destructive(&tokens, depth) {
+            return true;
+        }
+    }
+    false
+}
+
+fn split_shell_segments(s: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in s.chars() {
+        if escaped {
+            current.push(c);
+            escaped = false;
+            continue;
+        }
+        if c == '\\' && quote != Some('\'') {
+            escaped = true;
+            current.push(c);
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                current.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if c == '\'' || c == '"' {
+                    quote = Some(c);
+                    current.push(c);
+                } else if matches!(c, ';' | '\n' | '&' | '|' | '(' | ')' | '`') {
+                    if current.trim().is_empty() {
+                        current.clear();
+                    } else {
+                        segments.push(std::mem::take(&mut current));
+                    }
+                } else {
+                    current.push(c);
+                }
+            }
+        }
+    }
+    if !current.trim().is_empty() {
+        segments.push(current);
+    }
+    segments
+}
+
+fn tokenize_shell(seg: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in seg.chars() {
+        if escaped {
+            current.push(c);
+            escaped = false;
+            continue;
+        }
+        if c == '\\' && quote != Some('\'') {
+            escaped = true;
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else {
+                    current.push(c);
+                }
+            }
+            None => {
+                if c == '\'' || c == '"' {
+                    quote = Some(c);
+                } else if c.is_whitespace() {
+                    if !current.is_empty() {
+                        tokens.push(std::mem::take(&mut current));
+                    }
+                } else {
+                    current.push(c);
+                }
+            }
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn basename(s: &str) -> &str {
+    let s = s.trim_matches(|c| {
+        matches!(
+            c,
+            '(' | ')' | '\'' | '"' | '`' | '{' | '}' | '[' | ']' | ',' | ';'
+        )
+    });
+    s.rsplit(|c| c == '/' || c == '\\').next().unwrap_or(s)
+}
+
+fn strip_exe(s: &str) -> &str {
+    for ext in [".exe", ".com", ".bat", ".cmd", ".ps1"] {
+        if let Some(stripped) = s.strip_suffix(ext) {
+            return stripped;
+        }
+    }
+    s
+}
+
+fn cmd_name(token: &str) -> String {
+    strip_exe(basename(token)).to_string()
+}
+
+fn is_env_assignment(t: &str) -> bool {
+    if let Some(eq) = t.find('=') {
+        let name = &t[..eq];
+        !name.is_empty()
+            && !name.contains('/')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    } else {
+        false
+    }
+}
+
+fn skip_options(tokens: &[String], mut i: usize, value_flags: &[&str]) -> usize {
+    while i < tokens.len() {
+        let t = &tokens[i];
+        if t == "-" || !t.starts_with('-') {
+            break;
+        }
+        let flag = t.split('=').next().unwrap_or(t);
+        let inline_value = t.contains('=');
+        i += 1;
+        if !inline_value && value_flags.contains(&flag) && i < tokens.len() {
+            i += 1;
+        }
+    }
+    i
+}
+
+fn skip_wrappers(tokens: &[String], start: usize) -> usize {
+    let mut i = start;
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        if guard > 40 {
+            return i;
+        }
+        while i < tokens.len() && is_env_assignment(&tokens[i]) {
+            i += 1;
+        }
+        if i >= tokens.len() {
+            return i;
+        }
+        let cmd = cmd_name(&tokens[i]);
+        let next = match cmd.as_str() {
+            "sudo" | "doas" => skip_options(
+                tokens,
+                i + 1,
+                &[
+                    "-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-c",
+                    "--chdir", "-r", "--role", "-t", "--type", "-d", "--close-from",
+                ],
+            ),
+            "env" => skip_options(
+                tokens,
+                i + 1,
+                &[
+                    "-u",
+                    "--unset",
+                    "-c",
+                    "--chdir",
+                    "-s",
+                    "--split-string",
+                    "-p",
+                    "--path",
+                ],
+            ),
+            "nohup" | "time" | "command" | "builtin" | "exec" | "!" => {
+                skip_options(tokens, i + 1, &[])
+            }
+            "nice" => skip_options(tokens, i + 1, &["-n", "--adjustment"]),
+            "ionice" => skip_options(
+                tokens,
+                i + 1,
+                &[
+                    "-c",
+                    "--class",
+                    "-n",
+                    "--classdata",
+                    "-p",
+                    "--pid",
+                    "-u",
+                    "--uid",
+                ],
+            ),
+            "stdbuf" => skip_options(
+                tokens,
+                i + 1,
+                &["-i", "-o", "-e", "--input", "--output", "--error"],
+            ),
+            "strace" | "ltrace" => skip_options(
+                tokens,
+                i + 1,
+                &["-o", "-e", "-p", "-s", "-u", "-a", "-b", "-i", "-x"],
+            ),
+            "timeout" => {
+                let mut j = skip_options(tokens, i + 1, &["-s", "--signal", "-k", "--kill-after"]);
+                if j < tokens.len() && !tokens[j].starts_with('-') {
+                    j += 1;
+                }
+                j
+            }
+            "xargs" => skip_options(
+                tokens,
+                i + 1,
+                &[
+                    "-a",
+                    "--arg-file",
+                    "-d",
+                    "--delimiter",
+                    "-e",
+                    "--eof",
+                    "-i",
+                    "--replace",
+                    "-l",
+                    "--max-lines",
+                    "-n",
+                    "--max-args",
+                    "-p",
+                    "--max-procs",
+                    "-s",
+                    "--max-chars",
+                    "-j",
+                    "--process-slot-var",
+                ],
+            ),
+            "busybox" => i + 1,
+            _ => return i,
+        };
+        if next == i {
+            return i;
+        }
+        i = next;
+    }
+}
+
+fn is_interpreter(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "sh" | "bash"
+            | "zsh"
+            | "dash"
+            | "ksh"
+            | "fish"
+            | "csh"
+            | "tcsh"
+            | "python"
+            | "python2"
+            | "python3"
+            | "perl"
+            | "ruby"
+            | "node"
+            | "nodejs"
+            | "php"
+            | "lua"
+            | "powershell"
+            | "pwsh"
+            | "cmd"
+            | "iex"
+            | "wscript"
+            | "cscript"
+    ) || cmd.starts_with("python3.")
+}
+
+fn is_shell_like(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "sh" | "bash"
+            | "zsh"
+            | "dash"
+            | "ksh"
+            | "fish"
+            | "csh"
+            | "tcsh"
+            | "powershell"
+            | "pwsh"
+            | "cmd"
+    )
+}
+
+fn contains_fetch(s: &str) -> bool {
+    [
+        "curl",
+        "wget",
+        "iwr",
+        "invoke-webrequest",
+        "invoke-restmethod",
+        "fetch ",
+    ]
+    .iter()
+    .any(|k| s.contains(k))
+}
+
+fn first_command(rest: &str) -> Option<String> {
+    let tokens = tokenize_shell(rest);
+    let i = skip_wrappers(&tokens, 0);
+    tokens.get(i).map(|t| cmd_name(t))
+}
+
+fn has_remote_pipe(lower: &str) -> bool {
+    if !contains_fetch(lower) {
+        return false;
+    }
+    let mut iter = lower.char_indices().peekable();
+    while let Some((_, c)) = iter.next() {
+        if c != '|' {
+            continue;
+        }
+        if matches!(iter.peek(), Some((_, '|'))) {
+            iter.next();
+            continue;
+        }
+        let rest: String = iter.clone().map(|(_, c)| c).collect();
+        let rest = rest.trim_start();
+        if let Some(cmd) = first_command(rest) {
+            if is_interpreter(&cmd) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_delete_command(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "rm" | "rmdir"
+            | "unlink"
+            | "shred"
+            | "srm"
+            | "wipe"
+            | "del"
+            | "erase"
+            | "rd"
+            | "remove-item"
+            | "ri"
+            | "clear-content"
+    )
+}
+
+fn is_disk_command(cmd: &str) -> bool {
+    cmd.starts_with("mkfs")
+        || matches!(
+            cmd,
+            "wipefs"
+                | "fdisk"
+                | "sfdisk"
+                | "cfdisk"
+                | "gdisk"
+                | "sgdisk"
+                | "parted"
+                | "mkswap"
+                | "diskpart"
+                | "format"
+                | "clear-disk"
+        )
+}
+
+fn is_unsafe_device_path(p: &str) -> bool {
+    let p = p.trim_matches(|c| c == '\'' || c == '"');
+    if p.starts_with("/dev/fd/") {
+        return false;
+    }
+    if !p.starts_with("/dev/") {
+        return false;
+    }
+    !matches!(
+        p,
+        "/dev/null"
+            | "/dev/zero"
+            | "/dev/stdout"
+            | "/dev/stderr"
+            | "/dev/random"
+            | "/dev/urandom"
+            | "/dev/tty"
+    )
+}
+
+fn is_unsafe_device_write(t: &str) -> bool {
+    t.strip_prefix("of=")
+        .map(is_unsafe_device_path)
+        .unwrap_or(false)
+}
+
+fn redirects_to_device(tokens: &[String]) -> bool {
+    for (i, t) in tokens.iter().enumerate() {
+        if let Some(pos) = t.find('>') {
+            let rest = t[pos + 1..].trim_start_matches('>');
+            if !rest.is_empty() {
+                if is_unsafe_device_path(rest) {
+                    return true;
+                }
+            } else if let Some(next) = tokens.get(i + 1) {
+                if is_unsafe_device_path(next) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn truncates_to_zero(args: &[String]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "-s" || a == "--size" {
+            return args
+                .get(i + 1)
+                .map(|v| v == "0" || v == "+0")
+                .unwrap_or(false);
+        }
+        if let Some(v) = a.strip_prefix("--size=") {
+            return v == "0";
+        }
+        if let Some(v) = a.strip_prefix("-s") {
+            if !v.is_empty() {
+                return v == "0";
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn is_system_path(p: &str) -> bool {
+    let trimmed = p.trim_end_matches('/');
+    let p = if trimmed.is_empty() { "/" } else { trimmed };
+    if p == "/" || p == "/*" {
+        return true;
+    }
+    [
+        "/etc", "/usr", "/bin", "/sbin", "/boot", "/lib", "/lib64", "/dev", "/proc", "/sys",
+        "/var", "/root", "/opt", "/srv", "/run",
+    ]
+    .iter()
+    .any(|sys| p == *sys || p.starts_with(&format!("{}/", sys)))
+}
+
+fn recursive_perm_on_system(args: &[String]) -> bool {
+    let recursive = args.iter().any(|a| {
+        a == "-r"
+            || a == "--recursive"
+            || (a.starts_with('-') && !a.starts_with("--") && a[1..].chars().any(|c| c == 'r'))
+    });
+    if !recursive {
+        return false;
+    }
+    args.iter()
+        .filter(|a| !a.starts_with('-'))
+        .any(|a| is_system_path(a))
+}
+
+fn git_subcommand(args: &[String]) -> Option<&str> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "-c"
+            || a == "-C"
+            || a == "--git-dir"
+            || a == "--work-tree"
+            || a == "--namespace"
+            || a == "--config-env"
+        {
+            i += 2;
+            continue;
+        }
+        if a.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        return Some(a);
+    }
+    None
+}
+
+fn find_is_destructive(args: &[String], depth: usize) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-delete" => return true,
+            "-exec" | "-execdir" | "-ok" | "-okdir" => {
+                let rest = &args[i + 1..];
+                if segment_is_destructive(rest, depth + 1) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+fn segment_is_destructive(tokens: &[String], depth: usize) -> bool {
+    let start = skip_wrappers(tokens, 0);
+    if start >= tokens.len() {
+        return false;
+    }
+    let cmd = cmd_name(&tokens[start]);
+    let args = &tokens[start + 1..];
+
+    if is_interpreter(&cmd) {
+        let code_flag = args.iter().position(|a| {
+            matches!(
+                a.as_str(),
+                "-c" | "/c" | "/k" | "-command" | "--command" | "-encodedcommand" | "-enc"
+            )
+        });
+        if let Some(pos) = code_flag {
+            let flag = args[pos].as_str();
+            if matches!(flag, "-encodedcommand" | "-enc") {
+                return true;
+            }
+            if depth >= 3 {
+                return true;
+            }
+            let payload = args[pos + 1..].join(" ");
+            if is_shell_like(&cmd) && contains_fetch(&payload) {
+                return true;
+            }
+            return needs_delete_confirmation_inner(&payload, depth + 1);
+        }
+        return false;
+    }
+
+    if cmd == "eval" {
+        if depth >= 3 {
+            return true;
+        }
+        let payload = args.join(" ");
+        if contains_fetch(&payload) {
+            return true;
+        }
+        return needs_delete_confirmation_inner(&payload, depth + 1);
+    }
+
+    if cmd == "truncate" {
+        return truncates_to_zero(args);
+    }
+    if is_delete_command(&cmd) || is_disk_command(&cmd) {
+        return true;
+    }
+    if matches!(cmd.as_str(), "shutdown" | "reboot" | "poweroff" | "halt") {
+        return true;
+    }
+    if cmd == "systemctl" {
+        return args.iter().any(|a| {
+            matches!(
+                a.as_str(),
+                "poweroff" | "reboot" | "halt" | "kexec" | "suspend" | "hibernate" | "rescue"
+                    | "emergency"
+            )
+        });
+    }
+    if cmd == "init" || cmd == "telinit" {
+        return args.iter().any(|a| matches!(a.as_str(), "0" | "6" | "s"));
+    }
+    if cmd == "git" {
+        match git_subcommand(args) {
+            Some("clean") => return true,
+            Some("reset") => return args.iter().any(|a| a == "--hard"),
+            Some("checkout") => return args.iter().any(|a| a == "--" || a == "."),
+            _ => {}
+        }
+    }
+    if cmd == "find" {
+        return find_is_destructive(args, depth);
+    }
+    if cmd == "dd" {
+        return args.iter().any(|a| is_unsafe_device_write(a));
+    }
+    if cmd == "tee" {
+        return args.iter().any(|a| is_unsafe_device_path(a));
+    }
+    if matches!(cmd.as_str(), "chmod" | "chown" | "chgrp") {
+        return recursive_perm_on_system(args);
+    }
+    if cmd == "rsync" {
+        return args
+            .iter()
+            .any(|a| a == "--delete" || a.starts_with("--delete-") || a == "--remove-source-files");
+    }
+    if cmd == "robocopy" {
+        return args
+            .iter()
+            .any(|a| matches!(a.as_str(), "/mir" | "/purge" | "/mov" | "/move"));
+    }
+    redirects_to_device(tokens)
 }
 
 async fn run_docker(args: &[&str]) -> Result<std::process::Output, String> {
@@ -222,7 +850,7 @@ async fn sandbox_exec(
     }
 
     if needs_delete_confirmation(&cmd_text) && !allow_delete.unwrap_or(false) {
-        return Err("DELETE_CONFIRMATION_REQUIRED: 该命令可能删除文件，请先确认。".into());
+        return Err("DELETE_CONFIRMATION_REQUIRED: 该命令可能删除文件或破坏系统，请先确认。".into());
     }
 
     let mode = exec_mode.unwrap_or_else(|| "docker".to_string()).to_lowercase();
@@ -545,6 +1173,7 @@ async fn web_search(query: String, limit: Option<usize>) -> Result<String, Strin
 async fn call_ai_agent(
     app: AppHandle,
     agent_id: String,
+    session_id: String,
     api_key: String,
     base_url: String,
     model: String,
@@ -610,6 +1239,7 @@ async fn call_ai_agent(
                                         if !content.is_empty() || !reasoning.is_empty() {
                                             let _ = app.emit("stream_chunk", StreamPayload {
                                                 agent_id: agent_id.clone(),
+                                                session_id: session_id.clone(),
                                                 content,
                                                 reasoning,
                                                 done: false,
@@ -631,6 +1261,7 @@ async fn call_ai_agent(
 
     let _ = app.emit("stream_chunk", StreamPayload {
         agent_id: agent_id.clone(),
+        session_id: session_id.clone(),
         content: "".into(),
         reasoning: "".into(),
         done: true,

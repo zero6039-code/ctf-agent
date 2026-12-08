@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Agent, Session, WorkspaceMount, ExecMode, DockerNetwork } from "../types";
 import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
 import { normalizeSessions, makeSession } from "../utils/session";
-import { DEFAULT_AGENTS, DEFAULT_WORKSPACE_MOUNT } from "../constants";
 
 type ConfigProps = {
   agents: Agent[]; setAgents: React.Dispatch<React.SetStateAction<Agent[]>>;
@@ -12,17 +11,17 @@ type ConfigProps = {
   workspaceMount: WorkspaceMount; setWorkspaceMount: React.Dispatch<React.SetStateAction<WorkspaceMount>>;
   execMode: ExecMode; setExecMode: (v: ExecMode) => void;
   dockerNetwork: DockerNetwork; setDockerNetwork: (v: DockerNetwork) => void;
+  backupKeys: string[]; setBackupKeys: React.Dispatch<React.SetStateAction<string[]>>;
 };
 
 export function useAppConfig(props: ConfigProps) {
-  const { agents, setAgents, sessions, setSessions, activeSessionId, setActiveSessionId, workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork } = props;
+  const { agents, setAgents, sessions, setSessions, activeSessionId, setActiveSessionId, workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork, backupKeys, setBackupKeys } = props;
 
   useEffect(() => {
     (async () => {
       let loaded = false;
       if (!(window as any).__TAURI_INTERNALS__) {
-        console.warn("⚠️ 当前非 Tauri 环境（缺少 __TAURI_INTERNALS__），跳过读取后端配置，直接使用默认配置。");
-        loaded = true;
+        console.warn("⚠️ 当前非 Tauri 环境（缺少 __TAURI_INTERNALS__），将回退到 localStorage。");
       } else {
         try {
           const saved = await invoke<string | null>("load_app_config");
@@ -96,7 +95,10 @@ export function useAppConfig(props: ConfigProps) {
           if (em === "docker" || em === "wsl" || em === "windows") setExecMode(em);
           const dn = parsed?.dockerNetwork;
           if (dn === "bridge" || dn === "host") setDockerNetwork(dn);
+          if (Array.isArray(parsed?.backupKeys)) setBackupKeys(parsed.backupKeys.map((k: any) => String(k || "")).filter((k: string) => k.trim()));
           loaded = true;
+          // config.json 已成功载入，它才是唯一存档；清掉渲染进程里遗留的明文 Key 副本。
+          try { localStorage.removeItem("ctf_agents_config"); } catch {}
         }
         } catch (e) { console.warn("读取本地配置失败，回退 localStorage", e); }
       }
@@ -107,12 +109,16 @@ export function useAppConfig(props: ConfigProps) {
     })();
   }, []);
 
-  const persistConfig = async (nextAgents = agents, nextSessions = sessions, nextActive = activeSessionId, nextMount = workspaceMount, nextExecMode = execMode, nextDockerNetwork = dockerNetwork) => {
-    const payload = JSON.stringify({ agents: nextAgents, sessions: nextSessions, activeSessionId: nextActive, workspaceMount: nextMount, execMode: nextExecMode, dockerNetwork: nextDockerNetwork });
+  const persistConfig = async (nextAgents = agents, nextSessions = sessions, nextActive = activeSessionId, nextMount = workspaceMount, nextExecMode = execMode, nextDockerNetwork = dockerNetwork, nextBackupKeys = backupKeys) => {
+    const payload = JSON.stringify({ agents: nextAgents, sessions: nextSessions, activeSessionId: nextActive, workspaceMount: nextMount, execMode: nextExecMode, dockerNetwork: nextDockerNetwork, backupKeys: nextBackupKeys });
     if ((window as any).__TAURI_INTERNALS__) {
       await invoke("save_app_config", { content: payload });
+      // 不再在 localStorage 里保留第二份明文 API Key。
+      try { localStorage.removeItem("ctf_agents_config"); } catch {}
+    } else {
+      // 纯浏览器调试模式没有 config.json，只能继续用 localStorage 持久化。
+      try { localStorage.setItem("ctf_agents_config", JSON.stringify(nextAgents)); } catch {}
     }
-    localStorage.setItem("ctf_agents_config", JSON.stringify(nextAgents));
   };
 
   return { persistConfig };

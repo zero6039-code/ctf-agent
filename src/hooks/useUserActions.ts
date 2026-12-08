@@ -2,12 +2,20 @@ export function useUserActions(props: any) {
   const {
     inputText, setInputText, loadingAgents, sandboxBusy, activeTab, activeSession, agents,
     upsertClue, postGroup, requestOrRunCommand, appendMessage, setSessions, updateSessionSummary,
-    startAgentRun, cancelledAgentsRef, setLoadingAgents, setActiveSessionId
+    startAgentRun, cancelledAgentsRef, setLoadingAgents, retryCountsRef
   } = props;
 
+  // 用户手动发消息 => 视为人工介入，清空该会话的自动重试计数，避免上次“重试上限”把新请求直接挡掉。
+  const clearSessionRetries = (sessionId: string) => {
+    if (!retryCountsRef?.current) return;
+    for (const k of Object.keys(retryCountsRef.current)) {
+      if (k.includes(sessionId)) delete retryCountsRef.current[k];
+    }
+  };
+
   const handleSend = async () => {
-    console.log("[DEBUG] 触发发送, activeTab:", activeTab, "输入内容:", inputText);
     if (!inputText.trim() || loadingAgents[activeTab] || sandboxBusy || activeTab === "group_chat" || !activeSession) return;
+    clearSessionRetries(activeSession.id);
     
     // 如果当前在「情报」Tab，直接作为手动线索入库，不发给大模型
     if (activeTab === "info") {
@@ -18,7 +26,7 @@ export function useUserActions(props: any) {
       postGroup(activeSession.id, "system", `用户手动添加了一条外部情报。`, "notice");
       return;
     }
-    const currentAgent = agents.find(a => a.id === activeTab);
+    const currentAgent = agents.find((a: any) => a.id === activeTab);
     if (!currentAgent) return;
     const raw = inputText.trim();
 
@@ -49,9 +57,9 @@ export function useUserActions(props: any) {
       setInputText("");
       const sid = activeSession.id;
       const chats = activeSession.chats[activeTab] || [];
-      const text = chats.filter(m=>m.kind!=="tool" && (m.content||"").trim()).slice(-20).map(m=>`${m.role}:${(m.content||"").slice(0,120)}`).join(" | ");
+      const text = chats.filter((m: any)=>m.kind!=="tool" && (m.content||"").trim()).slice(-20).map((m: any)=>`${m.role}:${(m.content||"").slice(0,120)}`).join(" | ");
       updateSessionSummary(sid, activeTab, `手动压缩: ${text}`);
-      setSessions(prev => prev.map(s => {
+      setSessions((prev: any) => prev.map((s: any) => {
         if (s.id !== sid) return s;
         const c = { ...(s.chats||{}) };
         const arr = [...(c[activeTab]||[])];
@@ -74,7 +82,7 @@ export function useUserActions(props: any) {
     if (raw === "/tasks") {
       setInputText("");
       const tasks = activeSession.tasks || [];
-      const text = tasks.length ? tasks.map(t => `- [${t.status}] ${t.title}${t.assignee ? ` (@${t.assignee})` : ""}${t.notes ? ` — ${t.notes}` : ""} (${t.id})`).join("\n") : "当前没有任务。";
+      const text = tasks.length ? tasks.map((t: any) => `- [${t.status}] ${t.title}${t.assignee ? ` (@${t.assignee})` : ""}${t.notes ? ` — ${t.notes}` : ""} (${t.id})`).join("\n") : "当前没有任务。";
       appendMessage(activeSession.id, activeTab, { role: "assistant", kind: "chat", content: `任务清单：\n${text}` });
       return;
     }
@@ -86,7 +94,7 @@ export function useUserActions(props: any) {
       setInputText("");
       if (!to || !task) { appendMessage(activeSession.id, activeTab, { role: "assistant", kind: "chat", content: "用法：/delegate agent1 <任务描述>（或 /delegate any <任务描述>）" }); return; }
       appendMessage(activeSession.id, activeTab, { role: "user", kind: "chat", content: raw });
-      await startAgentRun(activeSession.id, to === "any" ? (agents.find(a=>a.role==="worker" && !loadingAgents[a.id])?.id || "agent1") : to, `来自 ${currentAgent.name} 的任务：\n${task}\n\n请执行。需要命令就输出 run_shell JSON；需要联网搜索就 request_web；遇到问题可在群聊 message 求助其他 Agent；完成后输出 report JSON。`);
+      await startAgentRun(activeSession.id, to === "any" ? (agents.find((a: any)=>a.role==="worker" && !loadingAgents[a.id])?.id || "agent1") : to, `来自 ${currentAgent.name} 的任务：\n${task}\n\n请执行。需要命令就输出 run_shell JSON；需要联网搜索就 request_web；遇到问题可在群聊 message 求助其他 Agent；完成后输出 report JSON。`);
       return;
     }
 
@@ -109,12 +117,12 @@ export function useUserActions(props: any) {
 
   const stopAgentOutput = (agentId: string) => {
     cancelledAgentsRef.current[agentId] = true;
-    setLoadingAgents(prev => ({ ...prev, [agentId]: false }));
+    setLoadingAgents((prev: any) => ({ ...prev, [agentId]: false }));
   };
 
   const deleteMessage = (idx: number) => {
     if (!activeSession) return;
-    setSessions(prev => prev.map(s => {
+    setSessions((prev: any) => prev.map((s: any) => {
       if (s.id !== activeSession.id) return s;
       const chats = { ...(s.chats || {}) };
       const arr = [...(chats[activeTab] || [])];
@@ -133,7 +141,7 @@ export function useUserActions(props: any) {
     const text = next.trim();
     if (!text) return;
     // remove this and subsequent messages in this chat, then resend
-    setSessions(prev => prev.map(s => {
+    setSessions((prev: any) => prev.map((s: any) => {
       if (s.id !== activeSession.id) return s;
       const chats = { ...(s.chats || {}) };
       chats[activeTab] = (chats[activeTab] || []).slice(0, idx);
@@ -146,7 +154,8 @@ export function useUserActions(props: any) {
   const handleSendPrefill = async (text: string) => {
     // minimal resend helper
     if (!activeSession) return;
-    const currentAgent = agents.find(a => a.id === activeTab);
+    clearSessionRetries(activeSession.id);
+    const currentAgent = agents.find((a: any) => a.id === activeTab);
     if (!currentAgent) return;
     if (activeTab === "leader") {
       appendMessage(activeSession.id, "leader", { role: "user", kind: "chat", content: text });

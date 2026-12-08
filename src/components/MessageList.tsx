@@ -79,7 +79,6 @@ export default function MessageList(props: Props) {
         const fromName = displayName(fromId).replace(/^agent(\d+)$/i, "Agent $1");
         const toName = msg.to ? displayName(msg.to) : "";
         
-        const isCommander = fromId === "leader" || (!msg.from && activeTab === "leader" && !isUser && !isTool);
         const isAgentMsg = !!msg.from && msg.from.startsWith("agent");
         const alignRight = activeTab === "group_chat" ? (isAgentMsg || (isUser && fromId === "user")) : (isUser && fromId === "user");
         
@@ -171,7 +170,7 @@ export default function MessageList(props: Props) {
               {/* 特殊操作按钮 (确认/安装/存储) */}
               {msg.pendingAction?.type === "delete-confirm" && (
                 <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
-                  <button style={{ background: "rgba(255,90,90,0.18)", border: "none", color: "#ff6b6b", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void approvePendingDelete(activeTab, idx, msg.pendingAction!.command)}>确认执行删除</button>
+                  <button style={{ background: "rgba(255,90,90,0.18)", border: "none", color: "#ff6b6b", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void approvePendingDelete(activeTab, idx, msg.pendingAction!.command)}>确认执行危险命令</button>
                   <button style={{ background: "rgba(255,255,255,0.08)", border: "none", color: "#fff", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void rejectPendingDelete(activeTab, idx, msg.pendingAction!.command)}>拒绝</button>
                 </div>
               )}

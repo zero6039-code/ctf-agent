@@ -1,15 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import type { Agent, WorkspaceMount, ExecMode, DockerNetwork, PendingAction, ChatMessage, TaskItem, Session } from "./types";
-import { LEADER_PROMPT, WORKER_PROMPT } from "./prompts";
-import SettingsModal from "./components/SettingsModal";
-import DialogBox from "./components/Dialog";
-import Sidebar from "./components/Sidebar";
+import type { WorkspaceMount, ExecMode, DockerNetwork } from "./types";
 import MainView from "./components/MainView";
-import { DEFAULT_AGENTS, DEFAULT_WORKSPACE_MOUNT } from "./constants";
+import { DEFAULT_WORKSPACE_MOUNT } from "./constants";
 import { useAgentState } from "./hooks/useAgentState";
 import { useSessionState } from "./hooks/useSessionState";
 import { useAppConfig } from "./hooks/useAppConfig";
@@ -19,19 +13,9 @@ import { useAgentRunner } from "./hooks/useAgentRunner";
 import { useListeners } from "./hooks/useListeners";
 import { useAgentSessionManager } from "./hooks/useAgentSessionManager";
 import { useUserActions } from "./hooks/useUserActions";
-import { cardStyle, btnStyle, inputStyle } from "./styles";
-import MessageList from "./components/MessageList";
-import { nowId } from "./utils/id";
-import { makeSession } from "./utils/session";
-import { needsDeleteConfirmation, buildFailureHint } from "./utils/command";
-import { parseAction } from "./utils/parse";
+import { resolveBackupKey } from "./utils/providers";
 
 function App() {
-  console.log("=== 🚀 环境自检 ===");
-  console.log("1. window.__TAURI_INTERNALS__ 是否存在:", !!(window as any).__TAURI_INTERNALS__);
-  console.log("2. window.__TAURI__ 是否存在:", !!(window as any).__TAURI__);
-  console.log("3. 当前 URL:", window.location.href);
-  console.log("====================");
   const { agents, setAgents, agentsRef, loadingAgents, setLoadingAgents, loadingAgentsRef, getAgent } = useAgentState();
   const { 
     sessions, setSessions, sessionsRef, activeSessionId, setActiveSessionId, activeSessionIdRef,
@@ -40,10 +24,10 @@ function App() {
   } = useSessionState();
 
   const workspaceMountRef = useRef<WorkspaceMount>(DEFAULT_WORKSPACE_MOUNT);
-  const sandboxRef = useRef<any>({});
   const agentRunnerRef = useRef<any>({});
   const cancelledAgentsRef = useRef<Record<string, boolean>>({});
   const handledActionsRef = useRef<Record<string, number>>({});
+  const retryCountsRef = useRef<Record<string, number>>({});
   const consecutiveFailuresRef = useRef<Record<string, number>>({});
   const latestAgentTextRef = useRef<Record<string, {content:string; reason:string}>>({});
   const handleCompletedAgentMessageRef = useRef<(sessionId:string, agentId:string, content:string)=>Promise<void>>(async()=>{});
@@ -58,8 +42,22 @@ function App() {
   const [isMaximized, setIsMaximized] = useState(false);
   const [inputText, setInputText] = useState("");
   
-  const [sandboxBusy, setSandboxBusy] = useState(false);
-  const sandboxBusyRef = useRef(false);
+  // 沙盒锁按 sessionId::agentId 隔离：不同 Agent / 不同会话可以并行执行命令。
+  const [sandboxBusyMap, setSandboxBusyMap] = useState<Record<string, boolean>>({});
+  const sandboxBusyMapRef = useRef<Record<string, boolean>>({});
+  const sandboxBusyKey = (sessionId: string, agentId: string) => `${sessionId}::${agentId}`;
+  const setSandboxBusyFor = (sessionId: string, agentId: string, busy: boolean) => {
+    const key = sandboxBusyKey(sessionId, agentId);
+    const next = { ...sandboxBusyMapRef.current };
+    if (busy) next[key] = true; else delete next[key];
+    sandboxBusyMapRef.current = next;
+    setSandboxBusyMap(next);
+  };
+  const isSandboxBusy = (sessionId: string, agentId: string) => !!sandboxBusyMapRef.current[sandboxBusyKey(sessionId, agentId)];
+  // 备用 API Key 池：额度用尽时按顺序取用，取用后自动移除并替换对应 Agent 的 Key / Base URL / Model。
+  const [backupKeys, setBackupKeys] = useState<string[]>([]);
+  const backupKeysRef = useRef<string[]>([]);
+  useEffect(() => { backupKeysRef.current = backupKeys; }, [backupKeys]);
   const [sessionMenu, setSessionMenu] = useState<{ x: number; y: number; sessionId: string } | null>(null);
   const [agentMenu, setAgentMenu] = useState<{ x: number; y: number; agentId: string } | null>(null);
   const [dialog, setDialog] = useState<null | { type: "notice"; title: string; message: string } | { type: "delete-session"; sessionId: string; name: string; cleanupContainer: boolean } | { type: "rename-session"; sessionId: string; value: string } | { type: "rename-agent"; agentId: string; value: string }>(null);
@@ -70,7 +68,8 @@ function App() {
   useEffect(() => { workspaceMountRef.current = workspaceMount; }, [workspaceMount]);
   useEffect(() => { execModeRef.current = execMode; }, [execMode]);
   useEffect(() => { dockerNetworkRef.current = dockerNetwork; }, [dockerNetwork]);
-  useEffect(() => { sandboxBusyRef.current = sandboxBusy; }, [sandboxBusy]);
+  // UI 禁用态：只代表“当前激活会话 + 当前 Tab 的 Agent”是否在跑沙盒命令。
+  const sandboxBusy = !!(activeSession && activeTab && sandboxBusyMap[sandboxBusyKey(activeSession.id, activeTab)]);
 
   const reasonKey = (sessionId: string, tab: string, idx: number) => `${sessionId}::${tab}::${idx}`;
   const toggleReason = (key: string) => setOpenReasonKeys(prev => ({ ...prev, [key]: !prev[key] }));
@@ -86,8 +85,41 @@ function App() {
 
   const { persistConfig } = useAppConfig({
     agents, setAgents, sessions, setSessions, activeSessionId, setActiveSessionId,
-    workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork
+    workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork,
+    backupKeys, setBackupKeys
   });
+
+  // 额度用尽时尝试从备用池取一个可解析的 Key：
+  // - 成功：立刻替换该 Agent 的 apiKey / baseUrl / model，并持久化配置。
+  // - 失败：返回 ok=false，由调用方在该 Agent 窗口明确报告“额度用完且无备用 Key”。
+  const claimBackupKey = (agentId: string): { ok: boolean; providerLabel?: string } => {
+    const queue = backupKeysRef.current;
+    for (let i = 0; i < queue.length; i++) {
+      const resolved = resolveBackupKey(queue[i]);
+      if (!resolved.ok) continue;
+      const rest = queue.slice(0, i).concat(queue.slice(i + 1));
+      backupKeysRef.current = rest;
+      setBackupKeys(rest);
+      const nextAgents = agentsRef.current.map((a) =>
+        a.id === agentId ? { ...a, apiKey: resolved.key, baseUrl: resolved.baseUrl, model: resolved.model } : a
+      );
+      // 同步更新 ref：若两个 Agent 几乎同时额度用尽，第二次取 Key 必须看到第一次已写入的新配置。
+      agentsRef.current = nextAgents;
+      setAgents(nextAgents);
+      // 用 ref 取最新会话/环境，避免旧闭包把配置回写成初始状态。
+      void persistConfig(
+        nextAgents,
+        sessionsRef.current,
+        activeSessionIdRef.current,
+        workspaceMountRef.current,
+        execModeRef.current,
+        dockerNetworkRef.current,
+        rest
+      ).catch(console.warn);
+      return { ok: true, providerLabel: resolved.providerLabel };
+    }
+    return { ok: false };
+  };
 
   
   const handleSaveConfig = async () => { 
@@ -98,7 +130,6 @@ function App() {
       alert("保存配置失败: " + e); 
     } 
   };
-  const updateAgentField = (id: string, field: keyof Agent, value: string) => { setAgents(prev => prev.map(a => (a.id === id ? { ...a, [field]: value } : a))); };
   const setActiveTab = (tabId: string) => { if (!activeSession) return; setSessions(prev => prev.map(s => s.id === activeSession.id ? { ...s, activeTab: tabId } : s)); };
 
   const displayName = (id?: string) => {
@@ -118,7 +149,7 @@ function App() {
 
 
 
-  const { updateTasks, upsertTask, upsertClue, extractCluesFromLog } = useTasksAndClues(sessions, setSessions);
+  const { updateTasks, upsertTask, upsertClue, extractCluesFromLog } = useTasksAndClues(setSessions);
 
   const manualSaveClue = (agentId: string, content: string) => {
     if (!activeSession) return;
@@ -128,7 +159,7 @@ function App() {
   };
 
   const { runSandboxCommand, requestOrRunCommand, approvePendingDelete, rejectPendingDelete, approvePendingInstall, rejectPendingInstall } = useSandbox({
-    activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, sandboxBusy, setSandboxBusy, sandboxBusyRef,
+    activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, setSandboxBusyFor, isSandboxBusy,
     setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent,
     startAgentRun: (...args: any[]) => agentRunnerRef.current.startAgentRun(...args)
   });
@@ -138,18 +169,19 @@ function App() {
     sessions, setSessions, activeSessionId, setActiveSessionId, getSession,
     appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary, postGroup,
     updateTasks, upsertTask, upsertClue, extractCluesFromLog, requestOrRunCommand, runSandboxCommand,
-    handledActionsRef, consecutiveFailuresRef, sandboxBusy, sandboxBusyRef
+    handledActionsRef, retryCountsRef, consecutiveFailuresRef, isSandboxBusy, cancelledAgentsRef,
+    claimBackupKey
   });
 
   agentRunnerRef.current = { startAgentRun };
   handleCompletedAgentMessageRef.current = handleCompletedAgentMessage;
 
   const {
-    handleSend, stopAgentOutput, deleteMessage, editAndResend, handleSendPrefill, redoLast
+    handleSend, stopAgentOutput, deleteMessage, handleSendPrefill
   } = useUserActions({
     inputText, setInputText, loadingAgents, sandboxBusy, activeTab, activeSession, agents,
     upsertClue, postGroup, requestOrRunCommand, appendMessage, setSessions, updateSessionSummary,
-    startAgentRun, cancelledAgentsRef, setLoadingAgents, setActiveSessionId
+    startAgentRun, cancelledAgentsRef, setLoadingAgents, setActiveSessionId, retryCountsRef
   });
 
   const {
@@ -164,16 +196,13 @@ function App() {
 
   useListeners({
     setSessions, setLoadingAgents, activeSessionIdRef, latestAgentTextRef, cancelledAgentsRef,
-    updateLastAssistantMessage, postGroup, handleCompletedAgentMessageRef, sandboxBusyRef,
-    setSandboxBusy, getSession, getAgent, extractCluesFromLog, upsertClue, execModeRef,
-    consecutiveFailuresRef, agentsRef, loadingAgentsRef, startAgentRun
+    updateLastAssistantMessage, postGroup, handleCompletedAgentMessageRef, setSandboxBusyFor,
+    isSandboxBusy, getSession, getAgent, extractCluesFromLog, upsertClue, execModeRef,
+    consecutiveFailuresRef, agentsRef, loadingAgentsRef, startAgentRun, retryCountsRef
   });
 
-  const leaderName = agents.find(a => a.id === "leader")?.name || "指挥官";
-  const activeAgentName = agents.find(a => a.id === activeTab)?.name || activeTab;
   const isCurrentLoading = loadingAgents[activeTab] || false;
   const visibleMessages = currentMessages;
-  const activeClues = activeSession?.clues || [];
 
   return (
     <MainView
@@ -194,6 +223,7 @@ function App() {
       setSessions={setSessions} setAgents={setAgents} persistConfig={persistConfig}
       confirmDeleteSession={confirmDeleteSession} isSettingsOpen={isSettingsOpen} setExecMode={setExecMode}
       setDockerNetwork={setDockerNetwork} setWorkspaceMount={setWorkspaceMount} handleSaveConfig={handleSaveConfig}
+      backupKeys={backupKeys} setBackupKeys={setBackupKeys}
       appWindow={appWindow} isMaximized={isMaximized} setIsMaximized={setIsMaximized}
     />
   );

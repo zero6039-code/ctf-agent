@@ -164,6 +164,38 @@ export function pickKey(
   return { key: soonest.key, waitMs: Math.max(250, availableAt(soonest) - now) };
 }
 
+/**
+ * 只预览某个 Agent 的 Key 池需要等待多久，不预留 token。
+ * 用于长等待时寻找能立即接手的其他 Worker，避免用 pickKey 试算反而消耗预算。
+ */
+export function previewKeyWaitMs(
+  agentId: string,
+  baseUrl: string,
+  estimatedTokens: number,
+  tpmBudget = defaultTpmBudget(baseUrl),
+): number | null {
+  const pool = pools[scopeId(agentId, baseUrl)];
+  if (!pool || pool.entries.length === 0) return null;
+  const now = Date.now();
+  const requestCost = Math.max(0, Math.ceil(estimatedTokens));
+  const budgetFits = requestCost <= tpmBudget;
+  let soonest = Infinity;
+
+  for (const e of pool.entries) {
+    if (now - e.windowStart >= 60000) {
+      e.windowStart = now;
+      e.tokensThisMinute = 0;
+    }
+    const fitsBudget = budgetFits
+      ? e.tokensThisMinute + requestCost <= tpmBudget
+      : e.tokensThisMinute === 0;
+    let availableAt = fitsBudget ? now : e.windowStart + 60000;
+    if (e.cooldownUntil > now) availableAt = Math.max(availableAt, e.cooldownUntil);
+    soonest = Math.min(soonest, availableAt);
+  }
+  return Math.max(0, soonest - now);
+}
+
 /** 记录某个 Key 被限流，返回实际冷却毫秒数。 */
 export function markRateLimited(
   agentId: string,

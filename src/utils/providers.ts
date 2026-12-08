@@ -35,12 +35,24 @@ const PRESETS: ProviderPreset[] = [
     baseUrl: "https://integrate.api.nvidia.com/v1",
     keyPrefixes: ["nvapi-"],
     keyHint: "nvapi-...\n每行一个 Key，同一 Agent 内自动轮转",
-    defaultModel: "nvidia/nemotron-3-super-120b-a12b",
+    defaultModel: "moonshotai/kimi-k3.1-pro",
     models: [
-      "nvidia/nemotron-3-super-120b-a12b",
-      "nvidia/llama-3.3-nemotron-super-49b-v1.5",
-      "meta/llama-3.3-70b-instruct",
-      "openai/gpt-oss-120b",
+      "moonshotai/kimi-k3.1-pro",
+      "mistralai/mistral-large-4-1t-a52b",
+      "nvidia/nemotron-3-ultra-550b-a55b",
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "nvidia/nemotron-3.5-lightning-30b-a3b",
+      "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "nvidia/nemotron-3.5-bolt-e4b",
+      "nvidia/cosmos-reason2-8b",
+      "z-ai/glm-5.3-flash",
+      "minimaxai/minimax-m3.1-flash",
+      "stepfun-ai/step-5-preview",
+      "poolside/laguna-xs-2.1",
+      "thinkingmachines/inkling-2-small",
+      "google/gemma-3-12b-it",
+      "google/gemma-3-4b-it",
+      "bigcode/starcoder2-15b",
     ],
     tpmBudget: 20000,
     known: true,
@@ -55,9 +67,9 @@ const PRESETS: ProviderPreset[] = [
     defaultModel: "openai/gpt-oss-120b",
     models: [
       "openai/gpt-oss-120b",
-      "llama-3.3-70b-versatile",
-      "qwen/qwen3-32b",
-      "meta-llama/llama-4-maverick-17b-128e-instruct",
+      "openai/gpt-oss-20b",
+      "openai/gpt-oss-safeguard-20b",
+      "qwen/qwen3.8-27b",
     ],
     tpmBudget: 6500,
     known: true,
@@ -155,6 +167,37 @@ export const CUSTOM_PROVIDER: ProviderPreset = {
 };
 
 export const PROVIDER_PRESETS = PRESETS;
+
+/**
+ * 供应商侧已下线（HTTP 410）的模型。
+ * 注意同一个模型 ID 可能在不同供应商状态不同（例如 openai/gpt-oss-120b 在 Groq 仍可用，在 NVIDIA 已下线），
+ * 所以必须按 provider + model 判断，不能全局按模型名判断。
+ */
+const RETIRED_MODELS: Record<string, Record<string, { retiredAt: string; replacement: string }>> = {
+  nvidia: {
+    "nvidia/nemotron-3-super-120b-a12b": { retiredAt: "2026-10-03", replacement: "moonshotai/kimi-k3.1-pro" },
+    "meta/llama-3.3-70b-instruct": { retiredAt: "2026-08-26", replacement: "moonshotai/kimi-k3.1-pro" },
+    "openai/gpt-oss-120b": { retiredAt: "2026-09-03", replacement: "moonshotai/kimi-k3.1-pro" },
+  },
+};
+
+export function retiredModelInfo(model: string, provider: ProviderPreset): { retiredAt: string; replacement: string } | null {
+  const table = RETIRED_MODELS[provider.id];
+  if (!table) return null;
+  return table[String(model || "").trim()] || null;
+}
+
+export function modelRetirementWarning(model: string, provider: ProviderPreset): string {
+  const info = retiredModelInfo(model, provider);
+  if (!info) return "";
+  return `⛔ 模型 ${model} 已于 ${info.retiredAt} 在 ${provider.label} 下线（HTTP 410）。建议切换到 ${info.replacement}。`;
+}
+
+/** 给设置页显示的角色选型建议。 */
+export const MODEL_ROLE_HINT: Record<"leader" | "worker", string> = {
+  leader: "指挥官优先：moonshotai/kimi-k3.1-pro（1M 上下文，支持 thinking + tools）；备选 mistralai/mistral-large-4-1t-a52b。",
+  worker: "Worker 优先：Groq openai/gpt-oss-120b（快、支持 tools）；需要长上下文/复杂利用时用 moonshotai/kimi-k3.1-pro。",
+};
 
 /** 按 Base URL 识别供应商；无法识别时返回 custom（绝不写死到配置里）。 */
 export function providerForBaseUrl(baseUrl: string): ProviderPreset {

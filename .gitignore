@@ -30,3 +30,4 @@ src-tauri/target
 *.sw?
 src_backup_*
 *_backup_*
+src-tauri/*.txt

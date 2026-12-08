@@ -1,4 +1,4 @@
-import type { Session, TaskItem, ClueItem } from "../types";
+import type { Session, TaskItem, ClueItem, AttemptItem } from "../types";
 import { nowId } from "../utils/id";
 import { applyTaskPatch, normalizeTaskStatus } from "../utils/tasks";
 
@@ -26,11 +26,40 @@ export function useTasksAndClues(
     });
   };
 
+  const upsertAttempt = (sessionId: string, attempt: Omit<AttemptItem, "id" | "createdAt">) => {
+    setSessions(prev => prev.map(s => {
+      if (s.id !== sessionId) return s;
+      const attempts = [...(s.attempts || [])];
+      const normalized = String(attempt.command || "").replace(/\s+/g, " ").trim().toLowerCase();
+      // 同一条命令 + 同一结果只保留最新一次；失败后重试成功会保留两条，便于区分“死路”和“最终解法”。
+      const idx = attempts.findIndex(a =>
+        String(a.command || "").replace(/\s+/g, " ").trim().toLowerCase() === normalized &&
+        a.ok === attempt.ok &&
+        (a.exitCode ?? null) === (attempt.exitCode ?? null)
+      );
+      if (idx >= 0) attempts.splice(idx, 1);
+      attempts.unshift({ id: nowId("attempt"), createdAt: Date.now(), ...attempt, command: String(attempt.command || ""), output: String(attempt.output || "").slice(-2000) });
+      return { ...s, attempts: attempts.slice(0, 60) };
+    }));
+  };
+
+  // 去掉命令本身，只按“发现了什么”判重：同一条 nmap 结果用不同参数重扫不会重复入库。
+  const clueSignature = (detail: string) => String(detail || "")
+    .replace(/^\s*命令:.*$/gim, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
   const upsertClue = (sessionId: string, clue: Partial<ClueItem> & { title: string; detail: string; source: string }) => {
     setSessions(prev => prev.map(s => {
       if (s.id !== sessionId) return s;
       const clues = [...(s.clues || [])];
-      const isDuplicate = clues.some(c => c.title === clue.title && c.detail === clue.detail);
+      const nextSig = clueSignature(clue.detail);
+      const isDuplicate = clues.some(c => {
+        if (c.title !== clue.title) return false;
+        const prevSig = clueSignature(c.detail);
+        return prevSig === nextSig || (prevSig.length > 40 && nextSig.length > 40 && (prevSig.includes(nextSig) || nextSig.includes(prevSig)));
+      });
       if (isDuplicate) return s;
       clues.unshift({ id: nowId("clue"), createdAt: Date.now(), taskId: clue.taskId, ...clue } as ClueItem);
       return { ...s, clues: clues.slice(0, 50) };
@@ -72,5 +101,5 @@ export function useTasksAndClues(
     return clues;
   };
 
-  return { updateTasks, upsertTask, upsertClue, extractCluesFromLog };
+  return { updateTasks, upsertTask, upsertClue, upsertAttempt, extractCluesFromLog };
 }

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Agent, ExecMode, DockerNetwork, WorkspaceMount } from "../types";
 import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
 import { cardStyle, btnStyle, inputStyle } from "../styles";
@@ -7,6 +8,9 @@ import {
   providerForBaseUrl,
   modelBelongsToProvider,
   keyProviderWarning,
+  modelRetirementWarning,
+  retiredModelInfo,
+  MODEL_ROLE_HINT,
   resolveBackupKey,
   type ProviderPreset,
 } from "../utils/providers";
@@ -32,6 +36,7 @@ type Props = {
 
 export default function SettingsModal(props: Props) {
   const { isSettingsOpen, setIsSettingsOpen, agents, setAgents, execMode, setExecMode, dockerNetwork, setDockerNetwork, workspaceMount, setWorkspaceMount, backupKeys, setBackupKeys, handleSaveConfig } = props;
+  const [customModelIds, setCustomModelIds] = useState<Record<string, boolean>>({});
   if (!isSettingsOpen) return null;
 
   const updateAgentField = (id: string, field: keyof Agent, value: string) => {
@@ -64,7 +69,10 @@ export default function SettingsModal(props: Props) {
     }));
   };
 
-  const uniqueAgents = Array.from(new Map(agents.map((a: any) => [a.id, a])).values()) as Agent[];
+  const uniqueAgents = (Array.from(new Map(agents.map((a: any) => [a.id, a])).values()) as Agent[]).sort((a, b) => {
+    if (a.role !== b.role) return a.role === "leader" ? -1 : 1;
+    return String(a.name || "").localeCompare(String(b.name || ""), undefined, { numeric: true, sensitivity: "base" });
+  });
 
   return (
     <>
@@ -159,6 +167,10 @@ export default function SettingsModal(props: Props) {
               const keys = splitKeys(agent.apiKey);
               const warning = keyProviderWarning(agent.baseUrl, keys);
               const modelFits = modelBelongsToProvider(agent.model, provider);
+              const retired = retiredModelInfo(agent.model, provider);
+              const retiredWarning = modelRetirementWarning(agent.model, provider);
+              const showCustomModel = !!customModelIds[agent.id] || provider.models.length === 0;
+              const modelOptions = provider.models.includes(agent.model) || !agent.model ? provider.models : [agent.model, ...provider.models];
               return (
                 <div key={agent.id} style={{ ...cardStyle, padding: 14, background: "rgba(255,255,255,0.03)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
@@ -194,21 +206,44 @@ export default function SettingsModal(props: Props) {
                     ))}
                   </div>
 
-                  <label style={{ fontSize: 12, color: "#a8a8b3" }}>Model</label>
-                  <input
-                    list={`model-options-${agent.id}`}
-                    style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 4 }}
-                    value={agent.model}
-                    onChange={(e) => updateAgentField(agent.id, "model", e.target.value)}
-                    placeholder={provider.defaultModel || "你的服务商支持的模型 ID"}
-                  />
-                  <datalist id={`model-options-${agent.id}`}>
-                    {provider.models.map((m) => <option key={m} value={m} />)}
-                  </datalist>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+                    <label style={{ fontSize: 12, color: "#a8a8b3" }}>Model（点击下拉选择）</label>
+                    <button style={{ ...btnStyle, padding: "2px 8px", fontSize: 11 }} onClick={() => setCustomModelIds(prev => ({ ...prev, [agent.id]: !prev[agent.id] }))}>
+                      {showCustomModel ? "用列表" : "自定义"}
+                    </button>
+                  </div>
+                  {showCustomModel ? (
+                    <input
+                      style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 4 }}
+                      value={agent.model}
+                      onChange={(e) => updateAgentField(agent.id, "model", e.target.value)}
+                      placeholder={provider.defaultModel || "你的服务商支持的模型 ID"}
+                    />
+                  ) : (
+                    <select
+                      style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 4 }}
+                      value={agent.model}
+                      onChange={(e) => updateAgentField(agent.id, "model", e.target.value)}
+                    >
+                      {modelOptions.map((m) => <option key={m} value={m}>{m}</option>)}
+                    </select>
+                  )}
+                  <div style={{ ...hintStyle, marginBottom: 6 }}>{MODEL_ROLE_HINT[agent.role]}</div>
+                  {retiredWarning && (
+                    <div style={{ fontSize: 11, color: "#ff7b72", lineHeight: 1.5, marginBottom: 6 }}>
+                      {retiredWarning}
+                      <button
+                        style={{ ...btnStyle, marginLeft: 8, padding: "2px 8px", fontSize: 11 }}
+                        onClick={() => updateAgentField(agent.id, "model", retired?.replacement || provider.defaultModel || agent.model)}
+                      >
+                        切换到推荐模型
+                      </button>
+                    </div>
+                  )}
                   {provider.known && provider.models.length > 0 && (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, alignItems: "center" }}>
                       <span style={hintStyle}>推荐模型：</span>
-                      {provider.models.slice(0, 4).map((m) => (
+                      {provider.models.slice(0, 6).map((m) => (
                         <button key={m} style={chipStyle} onClick={() => updateAgentField(agent.id, "model", m)}>{m}</button>
                       ))}
                       {!modelFits && provider.defaultModel && (

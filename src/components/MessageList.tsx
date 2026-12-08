@@ -19,6 +19,7 @@ type Props = {
   rejectPendingInstall: (agentId: string, msgIndex: number, command: string) => void;
   manualSaveClue: (agentId: string, content: string) => void;
   sandboxBusy: boolean;
+  isCurrentLoading: boolean;
   displayName: (id?: string) => string;
   reasonKey: (sessionId: string, tab: string, idx: number) => string;
 };
@@ -28,11 +29,26 @@ export default function MessageList(props: Props) {
     activeTab, activeSession, messages: visibleMessages, activeAgentName, copiedKey,
     openReasonKeys, copyText, toggleReason, deleteMessage, saveAndResend,
     approvePendingDelete, rejectPendingDelete, approvePendingInstall, rejectPendingInstall,
-    manualSaveClue, sandboxBusy, displayName, reasonKey
+    manualSaveClue, sandboxBusy, displayName, reasonKey, isCurrentLoading
   } = props;
 
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const hasStreaming = visibleMessages.some((m: any) => m.startedAt && !m.finishedAt && !m.content?.includes("无可见回复") && !m.content?.includes("失败"));
+  useEffect(() => {
+    if (!hasStreaming) return;
+    const t = window.setInterval(() => setNowTick(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, [hasStreaming]);
+
+  const formatElapsed = (ms: number) => {
+    const sec = Math.max(1, Math.round(ms / 1000));
+    if (sec < 60) return `${sec}秒`;
+    const m = Math.floor(sec / 60), r = sec % 60;
+    return r ? `${m}分${r}秒` : `${m}分`;
+  };
+
 
   const containerRef = useRef<HTMLDivElement>(null);
   const isAtBottomRef = useRef(true);
@@ -85,6 +101,12 @@ export default function MessageList(props: Props) {
         const rKey = reasonKey(activeSession?.id || "none", activeTab, idx);
         const reasonOpen = !!openReasonKeys[rKey];
         const isEditing = editingIdx === idx;
+        const isThinking = !!isAgentLoading && idx === visibleMessages.length - 1 && msg.role === "assistant" && !isTool && !!msg.startedAt && !msg.finishedAt;
+        const reasonEnd = msg.finishedAt ?? (isThinking ? now : undefined);
+        const reasonSeconds = msg.startedAt && reasonEnd ? Math.max(0, Math.floor((reasonEnd - msg.startedAt) / 1000)) : null;
+        const reasonTiming = reasonSeconds === null
+          ? ""
+          : `（${isThinking ? "" : "用时 "}${reasonSeconds < 1 ? "<1" : reasonSeconds} 秒）`;
 
         const title = isTool ? "工具日志" : (isUser ? fromName : (msg.from ? `${fromName}${toName ? ` → ${toName}` : ""}` : (activeTab === "group_chat" ? "系统" : activeAgentName)));
 
@@ -129,7 +151,24 @@ export default function MessageList(props: Props) {
       <div style={{ marginBottom: 12 }}>
         <button onClick={() => toggleReason(rKey)} style={{ display: "flex", alignItems: "center", gap: 6, background: "transparent", border: "none", color: "#7a7a85", cursor: "pointer", fontSize: 13, padding: 0 }}>
           <IconBrain />
-          <span>已思考 (用时约 2 秒)</span>
+          <span>{(() => {
+                    const isLatest = idx === visibleMessages.length - 1;
+                    const isErrorMsg = msg.content?.includes("无可见回复") || msg.content?.includes("执行失败") || msg.content?.includes("错误");
+                    const started = (msg as any).startedAt as number | undefined;
+                    const finished = (msg as any).finishedAt as number | undefined;
+                    
+                    // 1. 老消息或报错消息：直接静态显示
+                    if (isErrorMsg || !started) return `已思考`;
+                    
+                    // 2. 已经收到结束信号：显示总用时
+                    if (finished) return `已思考 (用时约 ${formatElapsed(finished - started)})`;
+                    
+                    // 3. 没有任何结束信号，且是最新一条：动态跳动
+                    if (isLatest) return `正在思考... ${formatElapsed(nowTick - started)}`;
+                    
+                    // 4. 历史遗留的异常死数据
+                    return `已思考`;
+                  })()}</span>
           {reasonOpen ? <IconChevronUp /> : <IconChevronDown />}
         </button>
         {reasonOpen && (

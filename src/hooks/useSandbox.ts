@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { buildFailureHint, needsDeleteConfirmation } from "../utils/command";
 
 export function useSandbox(props: any) {
-  const { activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, setSandboxBusyFor, isSandboxBusy, setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent, startAgentRun } = props;
+  const { activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, setSandboxBusyFor, isSandboxBusy, setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent, startAgentRun, upsertAttempt } = props;
 
   const runSandboxCommand = async (agentId: string, command: string, allowDelete = false, sessionIdOverride?: string) => {
     const sessionId = sessionIdOverride || activeSession?.id || activeSessionIdRef.current; if (!sessionId) return;
@@ -20,12 +20,13 @@ export function useSandbox(props: any) {
       setLoadingAgents((prev: any) => ({ ...prev, [agentId]: false }));
       const errText = String(error);
       appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", content: `❌ 沙盒执行失败: ${errText}\n` });
+      upsertAttempt?.(sessionId, { agentId, command, exitCode: null, ok: false, output: String(errText).slice(-2000) });
       const hint = buildFailureHint(errText, command, execModeRef.current);
       postGroup(sessionId, "system", `沙盒执行失败（${displayName(agentId)} / ${agentId}）：${errText}\n${hint}`, "error");
       const agent = getAgent(agentId);
       if (agent?.role === "worker") {
         const clippedLog = errText.length > 3000 ? errText.slice(-3000) : errText;
-        void startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nexit_code=error\ncommand=${command}\nlog:\n${clippedLog}\n\n命令执行失败。${hint}\n请输出 report JSON，说明失败原因，并给出下一步建议。不要静默。`, { silentUser: true });
+        void startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nexit_code=error\ncommand=${command}\nlog:\n${clippedLog}\n\n命令执行失败。${hint}\n先根据错误换一种方法重试（最多 2 次），不要原样重跑同一命令；确实无法推进再输出 {"action":"report","outcome":"blocked","content":"失败原因 + 已试过什么 + 下一步建议"}。`, { silentUser: true });
       }
     }
   };

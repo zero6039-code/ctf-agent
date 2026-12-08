@@ -6,7 +6,7 @@ export function useListeners(props: any) {
   const {
     setSessions, setLoadingAgents, activeSessionIdRef, latestAgentTextRef, cancelledAgentsRef,
     updateLastAssistantMessage, postGroup, handleCompletedAgentMessageRef, setSandboxBusyFor,
-    getSession, getAgent, extractCluesFromLog, upsertClue, execModeRef,
+    getSession, getAgent, extractCluesFromLog, upsertClue, upsertAttempt, execModeRef,
     consecutiveFailuresRef, startAgentRun, retryCountsRef
   } = props;
 
@@ -22,7 +22,12 @@ export function useListeners(props: any) {
       const done = !!payload.done;
       if (!agent_id) return;
       if (cancelledAgentsRef.current[agent_id]) {
-        if (done) { cancelledAgentsRef.current[agent_id] = false; setLoadingAgents((prev: any) => ({ ...prev, [agent_id]: false })); }
+        if (done) {
+          cancelledAgentsRef.current[agent_id] = false;
+          setLoadingAgents((prev: any) => ({ ...prev, [agent_id]: false }));
+          const cancelledSid = payload.session_id || activeSessionIdRef.current;
+          if (cancelledSid) updateLastAssistantMessage(cancelledSid, agent_id, (m: any) => ({ ...m, finishedAt: Date.now() }));
+        }
         return;
       }
 
@@ -59,6 +64,7 @@ export function useListeners(props: any) {
         const buf = latestAgentTextRef.current[doneKey] || { content: "", reason: "" };
         delete latestAgentTextRef.current[doneKey];
         if (doneSid) {
+          updateLastAssistantMessage(doneSid, agent_id, (m: any) => ({ ...m, finishedAt: Date.now() }));
           const finalContent = (buf.content || "").trim();
           if (finalContent) {
             void handleCompletedAgentMessageRef.current(doneSid, agent_id, finalContent);
@@ -131,16 +137,35 @@ export function useListeners(props: any) {
             const cmdMatch = last.match(/bash -lc:\s*([^\n]+)/);
             if (cmdMatch) executedCmd = cmdMatch[1];
             
-            const autoClues = extractCluesFromLog(executedCmd, last, agent_id);
-            if (autoClues.length > 0) {
-              autoClues.forEach((c: any) => {
-                if (c.title && c.detail && c.source) upsertClue(session_id, c as any);
-              });
-              postGroup(session_id, "system", `【系统自动提取】从工具输出中发现了 ${autoClues.length} 条新情报，已自动存入情报池。`, "notice");
+            // --- 优化点2：防污染，过滤代码回显 ---
+            const isCodeEcho = /import\s+(socket|sys|time|telnetlib)|def\s+\w+\(|sys\.stdout|sendall\(|recv\(/.test(executedCmd + last) || executedCmd.includes("python3 - <<");
+            if (isCodeEcho) {
+              // 跳过代码回显提取
+            } else {
+              const autoClues = extractCluesFromLog(executedCmd, last, agent_id);
+              if (autoClues.length > 0) {
+                autoClues.forEach((c: any) => {
+                  if (c.title && c.detail && c.source) upsertClue(session_id, c as any);
+                });
+                postGroup(session_id, "system", `【系统自动提取】从工具输出中发现了 ${autoClues.length} 条新情报，已自动存入情报池。`, "notice");
+              }
             }
           }
 
-          const failHint = failed ? buildFailureHint(last, "", execModeRef.current) : "";
+          // 共享作战台账：无论成功失败都留一条，供指挥官和其他 Agent 判断“哪些命令已经试过”。
+          const cmdMatchForLedger = last.match(/bash -lc:\s*([^\n]+)/);
+          const executedCmdForLedger = cmdMatchForLedger ? cmdMatchForLedger[1].trim() : "";
+          if (executedCmdForLedger) {
+            upsertAttempt(session_id, {
+              agentId: agent_id,
+              command: executedCmdForLedger,
+              exitCode: Number.isFinite(exitNum) ? exitNum : null,
+              ok: !failed,
+              output: clipped.slice(-2000),
+            });
+          }
+
+          const failHint = failed ? buildFailureHint(clipped, executedCmdForLedger, execModeRef.current) : "";
           postGroup(session_id, agent_id, `命令执行完成（exit=${exit_code ?? "?"}）${failed ? "，执行失败" : "，已回传结果"}。${failed && failHint ? `\n${failHint}` : ""}`, failed ? "error" : "tool_result");
           
           // B6: 连续失败自动交接
@@ -168,9 +193,14 @@ export function useListeners(props: any) {
             return;
           }
 
-          let followup = failed
-            ? `[TOOL_RESULT]\nexit_code=${exit_code ?? "unknown"}\nlog:\n${clipped}\n\n命令执行失败（exit=${exit_code ?? "unknown"}）。${failHint}\n请不要静默。必须输出 report JSON（或下一步 run_shell/request_web JSON），明确失败原因和下一步建议。`
-            : `[TOOL_RESULT]\nexit_code=${exit_code ?? "unknown"}\nlog:\n${clipped}\n\n请分析本次执行结果：\n1. 如果发现了新的路径、账号密码、开放端口、漏洞等【重要线索】，必须且只能先输出 {"action":"clue","title":"...","detail":"..."} 将其存入情报池。\n2. 如果无新线索，或者线索已记录，请直接继续下一步（run_shell）或输出 report。`;
+          let followup = "";
+          if (Number(exit_code) === 124) {
+            followup = `[TOOL_RESULT]\nexit_code=124\nlog:\n${clipped}\n\n【系统介入警告】你的命令因为死锁或阻塞被沙盒强行终止（exit=124）。\n常见原因：在 Python/socket 里写了 \`while True: recv()\`，或使用了 \`nc\` 盲发导致等待数据时永久挂起。\n禁止原样重试！你必须反思并修改代码：\n1. 如果是 socket，必须在循环外设置 \`s.settimeout(2)\`，并在 except 中 break。\n2. 如果是 telnet，必须改用 \`select.select\` 或等待明确的 \`login:\` 提示符。\n3. 请立刻提供一个修复了阻塞逻辑的新命令，或更换工具。`;
+          } else if (failed) {
+            followup = `[TOOL_RESULT]\nexit_code=${exit_code ?? "unknown"}\nlog:\n${clipped}\n\n命令执行失败（exit=${exit_code ?? "unknown"}）。${failHint}\n\n先根据 stderr 判断原因，换一种方法重试（最多 2 次，例如换参数、换工具、加 timeout、改用 python3 socket），不要原样重跑同一命令。确实无法推进时，输出 {"action":"report","outcome":"blocked","content":"失败原因 + 已试过什么 + 下一步建议"}。`;
+          } else {
+            followup = `[TOOL_RESULT]\nexit_code=${exit_code ?? "unknown"}\nlog:\n${clipped}\n\n请分析本次执行结果：\n1. 如果发现了新的路径、账号密码、开放端口、漏洞等【重要线索】，先输出 {"action":"clue","title":"...","detail":"..."} 存入情报池。\n2. 无新线索就直接继续下一步（run_shell）；完成任务输出 {"action":"report","outcome":"success",...}。`;
+          }
             
           // 拦截安装失败死循环
           const lastCmd = (session.chats[agent_id] || []).filter((m: any) => m.kind === "tool").slice(-2)[0]?.content || "";

@@ -149,7 +149,7 @@ function App() {
 
 
 
-  const { updateTasks, upsertTask, upsertClue, extractCluesFromLog } = useTasksAndClues(setSessions);
+  const { updateTasks, upsertTask, upsertClue, upsertAttempt, extractCluesFromLog } = useTasksAndClues(setSessions);
 
   const manualSaveClue = (agentId: string, content: string) => {
     if (!activeSession) return;
@@ -160,7 +160,7 @@ function App() {
 
   const { runSandboxCommand, requestOrRunCommand, approvePendingDelete, rejectPendingDelete, approvePendingInstall, rejectPendingInstall } = useSandbox({
     activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, setSandboxBusyFor, isSandboxBusy,
-    setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent,
+    setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent, upsertAttempt,
     startAgentRun: (...args: any[]) => agentRunnerRef.current.startAgentRun(...args)
   });
 
@@ -168,7 +168,7 @@ function App() {
     agentsRef, loadingAgents, setLoadingAgents, loadingAgentsRef, getAgent,
     sessions, setSessions, activeSessionId, setActiveSessionId, getSession,
     appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary, postGroup,
-    updateTasks, upsertTask, upsertClue, extractCluesFromLog, requestOrRunCommand, runSandboxCommand,
+    updateTasks, upsertTask, upsertClue, upsertAttempt, extractCluesFromLog, requestOrRunCommand, runSandboxCommand,
     handledActionsRef, retryCountsRef, consecutiveFailuresRef, isSandboxBusy, cancelledAgentsRef,
     claimBackupKey
   });
@@ -197,7 +197,7 @@ function App() {
   useListeners({
     setSessions, setLoadingAgents, activeSessionIdRef, latestAgentTextRef, cancelledAgentsRef,
     updateLastAssistantMessage, postGroup, handleCompletedAgentMessageRef, setSandboxBusyFor,
-    isSandboxBusy, getSession, getAgent, extractCluesFromLog, upsertClue, execModeRef,
+    isSandboxBusy, getSession, getAgent, extractCluesFromLog, upsertClue, upsertAttempt, execModeRef,
     consecutiveFailuresRef, agentsRef, loadingAgentsRef, startAgentRun, retryCountsRef
   });
 

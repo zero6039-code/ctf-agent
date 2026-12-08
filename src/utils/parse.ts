@@ -1,27 +1,40 @@
 export function parseAction(text: string): any | null {
   const t0 = (text || "").trim(); if (!t0) return null;
-  const strip = (x: string) => x.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-  const t = strip(t0);
-  const tryParse = (x: string) => { try { const v = JSON.parse(x); return v && typeof v === "object" ? v : null; } catch { return null; } };
-  let v = tryParse(t); if (v) return v;
-  const i = t.indexOf("{");
-  if (i >= 0) {
+  const stripFence = (x: string) => x.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  const t = stripFence(t0);
+  const tryParse = (x: string) => {
+    try { const v = JSON.parse(x); return v && typeof v === "object" && !Array.isArray(v) ? v : null; } catch { return null; }
+  };
+
+  // 1) 直接整体解析
+  let v = tryParse(t);
+  if (v?.action) return v;
+
+  // 2) 提取 ```json ... ``` 代码块（取最后一个含 action 的块，避免思考里误提取）
+  const fenced = Array.from(t.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)).map(m => (m[1] || "").trim());
+  for (let i = fenced.length - 1; i >= 0; i--) {
+    v = tryParse(fenced[i]);
+    if (v?.action) return v;
+  }
+
+  // 3) 在全文里从每个 '{' 位置尝试截到后面的 '}'（兼容前后有自然语言）
+  const candidates: any[] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] !== "{") continue;
     for (let j = t.lastIndexOf("}"); j > i; j = t.lastIndexOf("}", j - 1)) {
       v = tryParse(t.slice(i, j + 1));
-      if (v) return v;
+      if (v) { candidates.push(v); break; }
     }
   }
+  // 优先返回含 action 的对象，且倾向最后一个（通常是最终动作）
+  for (let k = candidates.length - 1; k >= 0; k--) if (candidates[k]?.action) return candidates[k];
+  if (candidates.length) return candidates[candidates.length - 1];
+
+  // 4) 兜底：逐行找 JSON
   const lines = t.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   for (let k = lines.length - 1; k >= 0; k--) {
     v = tryParse(lines[k]);
-    if (v) return v;
-    const li = lines[k].indexOf("{");
-    if (li >= 0) {
-      for (let j = lines[k].lastIndexOf("}"); j > li; j = lines[k].lastIndexOf("}", j - 1)) {
-        v = tryParse(lines[k].slice(li, j + 1));
-        if (v) return v;
-      }
-    }
+    if (v?.action) return v;
   }
   return null;
 }

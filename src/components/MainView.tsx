@@ -174,8 +174,8 @@ export default function MainView(props: any) {
               activeAgentName={agents.find((a: any) => a.id === activeTab)?.name || activeTab} copiedKey={copiedKey} openReasonKeys={openReasonKeys}
               copyText={copyText} toggleReason={toggleReason} deleteMessage={deleteMessage}
               saveAndResend={handleSendPrefill} approvePendingDelete={approvePendingDelete}
-              rejectPendingDelete={rejectPendingDelete} approvePendingInstall={approvePendingInstall} rejectPendingInstall={rejectPendingInstall} manualSaveClue={manualSaveClue} sandboxBusy={sandboxBusy}
-              displayName={displayName} reasonKey={reasonKey}
+              rejectPendingDelete={rejectPendingDelete} approvePendingInstall={approvePendingInstall} rejectPendingInstall={rejectPendingInstall} manualSaveClue={manualSaveClue} sandboxBusy={sandboxBusy} isCurrentLoading={isCurrentLoading}
+              displayName={displayName} reasonKey={reasonKey} isAgentLoading={isCurrentLoading}
             />
           )}
 

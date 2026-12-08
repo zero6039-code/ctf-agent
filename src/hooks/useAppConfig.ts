@@ -1,8 +1,9 @@
 import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Agent, Session, WorkspaceMount, ExecMode, DockerNetwork } from "../types";
-import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
+import { LEADER_PROMPT, WORKER_PROMPT, PROMPT_VERSION } from "../prompts";
 import { normalizeSessions, makeSession } from "../utils/session";
+import { providerForBaseUrl, retiredModelInfo } from "../utils/providers";
 
 type ConfigProps = {
   agents: Agent[]; setAgents: React.Dispatch<React.SetStateAction<Agent[]>>;
@@ -33,15 +34,24 @@ export function useAppConfig(props: ConfigProps) {
               if (next?.id === "leader") {
                 if (typeof next?.name === "string" && (next.name.includes("总控台") || next.name.includes("控制台") || String(next.name).toLowerCase().includes("leader"))) next.name = "指挥官";
                 const sp = String(next.systemPrompt || "");
-                if (!sp || sp.includes("总控台") || String(next.name).toLowerCase().includes("leader") || !sp.includes("禁止用它搜索具体靶机 flag") || !sp.includes("遇到CTF题目不确定答案先 web_search")) next.systemPrompt = LEADER_PROMPT;
+                // 旧默认提示词没有协议标记：自动升级；用户自己写过 v2 的则保留。
+                if (!sp.includes(`【协议 ${PROMPT_VERSION}】`)) next.systemPrompt = LEADER_PROMPT;
               } else {
                 const sp = String(next.systemPrompt || "");
-                if (!sp || sp.includes("收到 Leader") || sp.toLowerCase().includes("leader") || (!sp.includes("沙盒通常不是 root") && !sp.includes("命令失败/超时/无输出时也必须 report") && sp.includes("你是执行 Agent"))) next.systemPrompt = WORKER_PROMPT;
+                if (!sp.includes(`【协议 ${PROMPT_VERSION}】`)) next.systemPrompt = WORKER_PROMPT;
                 if (typeof next?.name === "string") next.name = next.name.replace(/Leader/g, "指挥官");
               }
+              // NVIDIA 已下线模型：自动迁移到该供应商当前默认模型，避免 410 直接卡死。
+              const provider = providerForBaseUrl(next.baseUrl);
+              const retired = retiredModelInfo(next.model, provider);
+              if (retired) next.model = retired.replacement || provider.defaultModel || next.model;
               return next;
             });
-            setAgents(migrated);
+            // 显示与调度顺序统一为：指挥官 → Agent 1 → Agent 2 → Agent 3。
+            const byName = (x: any, y: any) => String(x.name || "").localeCompare(String(y.name || ""), undefined, { numeric: true, sensitivity: "base" });
+            const leader = migrated.find((a: any) => a.role === "leader");
+            const workers = migrated.filter((a: any) => a.role !== "leader").sort(byName);
+            setAgents([...(leader ? [leader] : []), ...workers]);
           }
           const ns = normalizeSessions(parsed?.sessions);
           if (ns) {

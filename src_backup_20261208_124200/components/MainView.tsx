@@ -1,0 +1,159 @@
+import { IconSend, IconTask, cardStyle, btnStyle } from "../styles";
+import Sidebar from "./Sidebar";
+import MessageList from "./MessageList";
+import SettingsModal from "./SettingsModal";
+import Dialog from "./Dialog";
+
+export default function MainView(props: any) {
+  const {
+    sessions, activeSessionId, setActiveSessionId, openSessionMenu, createNewSession,
+    sandboxSessionId, execMode, dockerNetwork, workspaceMount, setIsSettingsOpen, addAgent,
+    activeSession, activeTab, setActiveTab, agents, loadingAgents, openAgentMenu, displayName,
+    visibleMessages, copiedKey, openReasonKeys, copyText, toggleReason, deleteMessage,
+    handleSendPrefill, approvePendingDelete, rejectPendingDelete, approvePendingInstall,
+    rejectPendingInstall, manualSaveClue, sandboxBusy, reasonKey, inputText, setInputText,
+    isCurrentLoading, handleSend, stopAgentOutput, sessionMenu, setSessionMenu,
+    renameSessionById, requestDeleteSession, agentMenu, setAgentMenu, requestDeleteAgent,
+    dialog, setDialog, setSessions, setAgents, persistConfig, confirmDeleteSession,
+    isSettingsOpen, setExecMode, setDockerNetwork, setWorkspaceMount, handleSaveConfig,
+    appWindow, isMaximized, setIsMaximized, activeAgentName
+  } = props;
+
+  const activeClues = activeSession?.clues || [];
+  const activeTasks = activeSession?.tasks?.filter((t: any) => t.status !== "done") || [];
+
+  return (
+    <div style={{ height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden", background: "#212124", color: "#ececf0", boxSizing: "border-box", fontFamily: "ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" }}>
+      <div data-tauri-drag-region style={{ display: "flex", justifyContent: "space-between", alignItems: "center", height: 36, background: "#1a1a1c", padding: "0 16px", WebkitUserSelect: "none", userSelect: "none" }}>
+        <div data-tauri-drag-region style={{ fontSize: 13, color: "#ececf0", fontWeight: 600, flex: 1, height: "100%", display: "flex", alignItems: "center", paddingLeft: 8, pointerEvents: "none", letterSpacing: 1 }}>CTF Agent</div>
+        <div style={{ display: "flex", gap: 16 }}>
+          <button onClick={() => appWindow.minimize()} style={{ background: "transparent", border: "none", color: "#9a9aa6", cursor: "pointer", fontSize: 14 }}>—</button>
+          <button onClick={async () => { await appWindow.toggleMaximize(); setIsMaximized(await appWindow.isMaximized()); }} style={{ background: "transparent", border: "none", color: "#9a9aa6", cursor: "pointer", fontSize: 14 }}>{isMaximized ? "❐" : "□"}</button>
+          <button onClick={() => appWindow.close()} style={{ background: "transparent", border: "none", color: "#ff5c5c", cursor: "pointer", fontSize: 14 }}>✕</button>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", flex: 1, height: "calc(100vh - 36px)", minHeight: 0 }}>
+        <Sidebar 
+          sessions={sessions} activeSessionId={activeSessionId} setActiveSessionId={setActiveSessionId} 
+          openSessionMenu={openSessionMenu} createNewSession={createNewSession} 
+          sandboxSessionId={sandboxSessionId} execMode={execMode} dockerNetwork={dockerNetwork} workspaceMount={workspaceMount} 
+          setIsSettingsOpen={setIsSettingsOpen} addAgent={addAgent} 
+        />
+
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "#212124" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid rgba(255,255,255,0.06)", background: "#212124", paddingRight: 20 }}>
+            <div style={{ display: "flex", gap: 20, padding: "0 20px", overflowX: "auto", whiteSpace: "nowrap", scrollbarWidth: "none" }}>
+              {(() => {
+                const leader = agents.find((a: any) => a.id === "leader");
+                const workers = agents.filter((a: any) => a.id !== "leader").sort((a: any, b: any) => {
+                  const getNum = (str: string) => { const m = str.match(/\d+/); return m ? parseInt(m[0], 10) : 0; };
+                  return getNum(a.name) - getNum(b.name);
+                });
+                const ordered = [
+                  ...(leader ? [leader] : []),
+                  { id: "group_chat", name: "群聊" },
+                  { id: "info", name: "情报" },
+                  ...workers,
+                ];
+                return ordered.map((a: any) => {
+                  const isLoading = !!loadingAgents[a.id];
+                  const isActive = activeTab === a.id;
+                  return (
+                    <button key={a.id} onClick={() => setActiveTab(a.id)} onContextMenu={(e) => { if (a.id !== "group_chat" && a.id !== "leader" && a.id !== "info") openAgentMenu(e, a.id); }} style={{ background: "transparent", border: "none", borderBottom: isActive ? "2px solid #4d6bfe" : "2px solid transparent", color: isActive ? "#4d6bfe" : (isLoading ? "#80e0a0" : "#9a9aa6"), padding: "12px 0", cursor: "pointer", fontSize: 14, fontWeight: isActive ? 600 : 400, display: "flex", alignItems: "center", gap: 6 }}>
+                      {a.id === "leader" ? "指挥官" : a.name}
+                      {isLoading && <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#80e0a0", animation: "pulse 1.5s infinite" }} />}
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+            
+            <div className="task-hover-container" style={{ color: "#9a9aa6", cursor: "pointer", display: "flex", alignItems: "center", gap: 8, paddingLeft: 16 }}>
+              <IconTask />
+              <span style={{ fontSize: 13, fontWeight: 600 }}>任务 ({activeTasks.length})</span>
+              <div className="task-hover-content">
+                <div style={{ fontSize: 12, fontWeight: 600, color: "#e8e8ea", marginBottom: 8, borderBottom: "1px solid rgba(255,255,255,0.1)", paddingBottom: 6 }}>当前任务流</div>
+                {activeTasks.map((t: any) => (
+                  <div key={t.id} style={{ fontSize: 12, padding: "8px", borderRadius: 6, background: "rgba(255,255,255,0.03)", marginBottom: 6, borderLeft: `3px solid ${t.status === "in_progress" ? "#4d6bfe" : "#ff5c5c"}` }}>
+                    <div style={{ color: "#ececf0", marginBottom: 4 }}>{t.title}</div>
+                    <div style={{ display: "flex", justifyContent: "space-between", color: "#6a6a75" }}>
+                      <span>[{t.status}]</span>
+                      <span>@{displayName(t.assignee)}</span>
+                    </div>
+                  </div>
+                ))}
+                {activeTasks.length === 0 && <div style={{ fontSize: 12, color: "#9a9aa6" }}>暂无任务</div>}
+              </div>
+            </div>
+          </div>
+
+          {activeTab === "info" ? (
+            <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 24, background: "#212124", display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ fontSize: 13, color: "#a8a8b3", marginBottom: 8 }}>
+                <b>情报共享池</b>：这里汇总了所有 Agent 在任务中发现的线索，执行前请先查阅，避免重复劳动。
+              </div>
+              {activeClues.length === 0 ? (
+                <div style={{ fontSize: 13, color: "#9a9aa6", textAlign: "center", padding: 40, background: "rgba(255,255,255,0.02)", borderRadius: 12 }}>暂无收集到的线索。</div>
+              ) : (
+                activeClues.map((clue: any) => (
+                  <div key={clue.id} style={{ padding: 16, borderRadius: 12, background: "rgba(120,180,255,0.04)", border: "1px solid rgba(120,180,255,0.1)" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+                      <div style={{ fontWeight: 600, color: "#e0e0ff", fontSize: 14 }}>{clue.title}</div>
+                      <div style={{ fontSize: 12, color: "#9a9aa6" }}>{new Date(clue.createdAt).toLocaleTimeString()} | 来源: {displayName(clue.source)}</div>
+                    </div>
+                    <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 13, color: "#c0c0d0", fontFamily: "monospace", lineHeight: 1.6 }}>{clue.detail}</pre>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : (
+            <MessageList 
+              activeTab={activeTab} activeSession={activeSession} messages={visibleMessages} agents={agents}
+              activeAgentName={activeAgentName} copiedKey={copiedKey} openReasonKeys={openReasonKeys}
+              copyText={copyText} toggleReason={toggleReason} deleteMessage={deleteMessage}
+              saveAndResend={handleSendPrefill} approvePendingDelete={approvePendingDelete}
+              rejectPendingDelete={rejectPendingDelete} approvePendingInstall={approvePendingInstall} rejectPendingInstall={rejectPendingInstall} manualSaveClue={manualSaveClue} sandboxBusy={sandboxBusy}
+              displayName={displayName} reasonKey={reasonKey}
+            />
+          )}
+
+          <div style={{ padding: "16px 20px", background: "#212124", borderTop: "1px solid rgba(255,255,255,0.04)" }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "flex-end", background: "#2c2c2e", borderRadius: 24, padding: "8px 8px 8px 16px", border: "1px solid rgba(255,255,255,0.08)" }}>
+              <textarea
+                value={inputText}
+                onChange={(e: any) => { setInputText(e.target.value); e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px"; }}
+                onKeyDown={(e: any) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void handleSend(); e.currentTarget.style.height = "auto"; } }}
+                placeholder={activeTab === "group_chat" ? "群聊为协作记录区（只读）。" : activeTab === "info" ? "在此输入外部情报或手动补充的线索，回车即可存入情报池..." : "输入目标给总指挥官，或输入 /run <命令>..."}
+                disabled={activeTab === "group_chat" || isCurrentLoading || sandboxBusy}
+                style={{ background: "transparent", border: "none", color: "#f2f2f3", flex: 1, minHeight: 24, maxHeight: 120, resize: "none", outline: "none", padding: "8px 0", fontSize: 14, overflowY: "auto" }}
+              />
+              {isCurrentLoading ? (
+                <button style={{ background: "rgba(255,120,120,0.18)", color: "#ff6b6b", border: "none", borderRadius: "50%", width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }} onClick={() => stopAgentOutput(activeTab)}>■</button>
+              ) : (
+                <button style={{ background: inputText.trim() && activeTab !== "group_chat" && !sandboxBusy ? "#4d6bfe" : "transparent", color: inputText.trim() && activeTab !== "group_chat" && !sandboxBusy ? "#fff" : "#5a5a64", border: "none", borderRadius: "50%", width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center", cursor: inputText.trim() && activeTab !== "group_chat" && !sandboxBusy ? "pointer" : "not-allowed", transition: "all 0.2s" }} onClick={() => void handleSend()} disabled={activeTab === "group_chat" || sandboxBusy || !inputText.trim()}><IconSend /></button>
+              )}
+            </div>
+            <div style={{ marginTop: 8, fontSize: 11, color: "#4a4a52", textAlign: "center" }}>Enter 发送，Shift + Enter 换行</div>
+          </div>
+        </div>
+      </div>
+
+      {sessionMenu && (
+        <div style={{ position: "fixed", top: sessionMenu.y, left: sessionMenu.x, ...cardStyle, padding: 6, zIndex: 50, minWidth: 140 }} onClick={(e) => e.stopPropagation()}>
+          <button style={{ ...btnStyle, width: "100%", textAlign: "left", marginBottom: 6 }} onClick={() => { const id = sessionMenu.sessionId; setSessionMenu(null); renameSessionById(id); }}>重命名会话</button>
+          <button style={{ ...btnStyle, width: "100%", textAlign: "left", background: "rgba(255,90,90,0.12)" }} onClick={() => { const id = sessionMenu.sessionId; setSessionMenu(null); requestDeleteSession(id); }}>删除会话</button>
+        </div>
+      )}
+      {agentMenu && (
+        <div style={{ position: "fixed", top: agentMenu.y, left: agentMenu.x, ...cardStyle, padding: 6, zIndex: 50, minWidth: 160 }} onClick={(e) => e.stopPropagation()}>
+          <button style={{ ...btnStyle, width: "100%", textAlign: "left", marginBottom: 6 }} onClick={() => { const id = agentMenu.agentId; const a = agents.find((x: any) => x.id === id); setAgentMenu(null); if (a) setDialog({ type: "rename-agent", agentId: id, value: a.name }); }}>重命名 Agent</button>
+          <button style={{ ...btnStyle, width: "100%", textAlign: "left", background: "rgba(255,90,90,0.12)" }} onClick={() => { const id = agentMenu.agentId; setAgentMenu(null); requestDeleteAgent(id); }}>删除 Agent</button>
+        </div>
+      )}
+
+      <Dialog dialog={dialog} setDialog={setDialog} sessions={sessions} setSessions={setSessions} agents={agents} setAgents={setAgents} activeSessionId={activeSessionId} workspaceMount={workspaceMount} execMode={execMode} dockerNetwork={dockerNetwork} persistConfig={persistConfig} confirmDeleteSession={confirmDeleteSession} />
+      <SettingsModal isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} agents={agents} setAgents={setAgents} execMode={execMode} setExecMode={setExecMode} dockerNetwork={dockerNetwork} setDockerNetwork={setDockerNetwork} workspaceMount={workspaceMount} setWorkspaceMount={setWorkspaceMount} handleSaveConfig={handleSaveConfig} />
+    </div>
+  );
+}

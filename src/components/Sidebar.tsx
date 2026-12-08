@@ -1,53 +1,43 @@
+import { useEffect } from "react";
 import type { Session, ExecMode, DockerNetwork, WorkspaceMount } from "../types";
-import { cardStyle, btnStyle } from "../styles";
+import { IconSettings, IconMore } from "../styles";
 
-type Props = {
-  sessions: Session[];
-  activeSessionId: string;
-  setActiveSessionId: (id: string) => void;
-  openSessionMenu: (e: React.MouseEvent, id: string) => void;
-  createNewSession: () => void;
-  sandboxSessionId: string;
-  execMode: ExecMode;
-  dockerNetwork: DockerNetwork;
-  workspaceMount: WorkspaceMount;
-  setIsSettingsOpen: (v: boolean) => void;
-};
+export default function Sidebar(props: any) {
+  const { sessions, activeSessionId, setActiveSessionId, openSessionMenu, createNewSession, sandboxSessionId, execMode, dockerNetwork, workspaceMount, setIsSettingsOpen, addAgent } = props;
 
-export default function Sidebar(props: Props) {
-  const { sessions, activeSessionId, setActiveSessionId, openSessionMenu, createNewSession, sandboxSessionId, execMode, dockerNetwork, workspaceMount, setIsSettingsOpen } = props;
+  useEffect(() => {
+    const style = document.createElement("style");
+    style.innerHTML = `.session-item:hover .session-more-btn { opacity: 1 !important; }`;
+    document.head.appendChild(style);
+  }, []);
+
   return (
-        <div style={{ width: 280, ...cardStyle, padding: 14, display: "flex", flexDirection: "column", height: "100%", minHeight: 0, overflow: "hidden", background: "rgba(14,14,18,0.92)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-            <div>
-              <div style={{ fontSize: 18, fontWeight: 700 }}>ctf-agent-app</div>
-              <div style={{ fontSize: 12, color: "#a7a7b2" }}>多 Agent 协作控制台</div>
+    <div style={{ width: 260, padding: 14, display: "flex", flexDirection: "column", height: "100%", minHeight: 0, overflow: "hidden", background: "#1a1a1c", borderRight: "1px solid rgba(255,255,255,0.04)" }}>
+      <div style={{ marginTop: 16 }}>
+        <button style={{ width: "100%", background: "rgba(255,255,255,0.06)", color: "#e8e8ea", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, padding: "10px", cursor: "pointer", fontSize: 13, marginBottom: 16 }} onClick={createNewSession}>+ 新建会话</button>
+      </div>
+      <div style={{ fontSize: 12, color: "#9a9aa6", marginBottom: 8, paddingLeft: 4 }}>历史会话</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 4, overflowY: "auto", flex: 1 }}>
+        {sessions.map((s: any) => (
+          <div key={s.id} onClick={() => setActiveSessionId(s.id)} onContextMenu={(e) => openSessionMenu(e, s.id)} className="session-item" style={{ padding: "10px 12px", borderRadius: 8, cursor: "pointer", background: s.id === activeSessionId ? "rgba(255,255,255,0.08)" : "transparent", display: "flex", justifyContent: "space-between", alignItems: "center", position: "relative" }}>
+            <div style={{ overflow: "hidden" }}>
+              <div style={{ fontSize: 13, fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: s.id === activeSessionId ? "#fff" : "#d8d8df" }}>{s.name}</div>
+              <div style={{ fontSize: 11, color: "#5a5a64", marginTop: 4 }}>{new Date(s.createdAt).toLocaleString()}</div>
             </div>
-            <button style={btnStyle} onClick={() => setIsSettingsOpen(true)}>设置</button>
+            <button className="session-more-btn" onClick={(e) => { e.stopPropagation(); openSessionMenu(e, s.id); }} style={{ background: "transparent", border: "none", color: "#9a9aa6", cursor: "pointer", opacity: 0, transition: "opacity 0.2s", padding: 4 }}><IconMore /></button>
           </div>
-
-          <button style={{ ...btnStyle, marginBottom: 12, background: "rgba(120,180,255,0.12)" }} onClick={createNewSession}>+ 添加新会话</button>
-
-          <div style={{ fontSize: 12, color: "#9a9aa6", marginBottom: 8 }}>历史会话</div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, overflowY: "auto" }}>
-            {sessions.map((s) => (
-              <div key={s.id}
-                onClick={() => setActiveSessionId(s.id)}
-                onContextMenu={(e) => openSessionMenu(e, s.id)}
-                style={{ padding: "10px 10px", borderRadius: 10, cursor: "pointer", border: "1px solid rgba(255,255,255,0.08)", background: s.id === activeSessionId ? "rgba(120,180,255,0.16)" : "rgba(255,255,255,0.03)" }}>
-                <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{s.name}</div>
-                <div style={{ fontSize: 11, color: "#9a9aa6", marginTop: 4 }}>{new Date(s.createdAt).toLocaleString()}</div>
-              </div>
-            ))}
+        ))}
+      </div>
+      <div style={{ marginTop: "auto", paddingTop: 12 }}>
+        <button style={{ width: "100%", padding: "10px", background: "transparent", color: "#8e8e99", border: "1px dashed rgba(255,255,255,0.15)", borderRadius: 8, cursor: "pointer", fontSize: 13, marginBottom: 12, display: "flex", justifyContent: "center", alignItems: "center", gap: 6 }} onClick={addAgent}>+ 添加 Agent</button>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", paddingLeft: 4 }}>
+          <div style={{ fontSize: 11, color: "#5a5a64", lineHeight: 1.5 }}>
+            <div>沙盒: {sandboxSessionId.slice(0, 8)}...</div>
+            <div>模式: {execMode}</div>
           </div>
-
-          <div style={{ marginTop: "auto", paddingTop: 12, fontSize: 11, color: "#8e8e99", lineHeight: 1.5 }}>
-            沙盒: ctf-{sandboxSessionId.slice(0, 8)}...<br/>
-            执行模式: {execMode}{execMode === "docker" ? ` / ${dockerNetwork}` : ""}<br/>
-            共享目录: {workspaceMount.enabled ? workspaceMount.hostPath : "未挂载"}
-          </div>
+          <button style={{ background: "transparent", border: "none", color: "#9a9aa6", cursor: "pointer", display: "flex", alignItems: "center", padding: 4, marginBottom: -4 }} onClick={() => setIsSettingsOpen(true)}><IconSettings /></button>
         </div>
-
-
+      </div>
+    </div>
   );
 }

@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ChatMessage, Session } from "../types";
-import { btnStyle } from "../styles";
+import { IconCopy, IconEdit, IconTrash, IconChevronDown, IconChevronUp, IconBrain } from "../styles";
 
 type Props = {
   activeTab: string;
@@ -12,19 +12,27 @@ type Props = {
   copyText: (text: string, key: string) => void;
   toggleReason: (key: string) => void;
   deleteMessage: (idx: number) => void;
-  editAndResend: (idx: number) => void;
+  saveAndResend: (text: string) => void;
   approvePendingDelete: (agentId: string, msgIndex: number, command: string) => void;
-  approvePendingInstall: (agentId: string, msgIndex: number, command: string) => void;
-  manualSaveClue: (agentId: string, content: string) => void;
-  rejectPendingInstall: (agentId: string, msgIndex: number, command: string) => void;
   rejectPendingDelete: (agentId: string, msgIndex: number, command: string) => void;
+  approvePendingInstall: (agentId: string, msgIndex: number, command: string) => void;
+  rejectPendingInstall: (agentId: string, msgIndex: number, command: string) => void;
+  manualSaveClue: (agentId: string, content: string) => void;
   sandboxBusy: boolean;
   displayName: (id?: string) => string;
   reasonKey: (sessionId: string, tab: string, idx: number) => string;
 };
 
 export default function MessageList(props: Props) {
-  const { activeTab, activeSession, messages: visibleMessages, activeAgentName, copiedKey, openReasonKeys, copyText, toggleReason, deleteMessage, editAndResend, approvePendingDelete, rejectPendingDelete, approvePendingInstall, rejectPendingInstall, manualSaveClue, sandboxBusy, displayName, reasonKey } = props;
+  const {
+    activeTab, activeSession, messages: visibleMessages, activeAgentName, copiedKey,
+    openReasonKeys, copyText, toggleReason, deleteMessage, saveAndResend,
+    approvePendingDelete, rejectPendingDelete, approvePendingInstall, rejectPendingInstall,
+    manualSaveClue, sandboxBusy, displayName, reasonKey
+  } = props;
+
+  const [editingIdx, setEditingIdx] = useState<number | null>(null);
+  const [editDraft, setEditDraft] = useState("");
 
   const containerRef = useRef<HTMLDivElement>(null);
   const isAtBottomRef = useRef(true);
@@ -32,11 +40,9 @@ export default function MessageList(props: Props) {
   const handleScroll = () => {
     if (!containerRef.current) return;
     const { scrollTop, scrollHeight, clientHeight } = containerRef.current;
-    // 允许 50px 的误差判定为用户在底部
     isAtBottomRef.current = scrollHeight - scrollTop - clientHeight < 50;
   };
 
-  // 当切换 Tab / 切换会话时，强制滚到底部
   useEffect(() => {
     if (containerRef.current) {
       containerRef.current.scrollTop = containerRef.current.scrollHeight;
@@ -44,72 +50,148 @@ export default function MessageList(props: Props) {
     }
   }, [activeTab, activeSession?.id]);
 
-  // 当消息内容更新（流式打字或新消息）时，如果用户原本在底部，自动跟随
   useEffect(() => {
     if (isAtBottomRef.current && containerRef.current) {
       containerRef.current.scrollTop = containerRef.current.scrollHeight;
     }
   }, [visibleMessages]);
-  
+
+  // 注入悬浮样式 (DeepSeek 风格)
+  useEffect(() => {
+    const styleTag = document.createElement("style");
+    styleTag.innerHTML = `
+      .msg-actions { opacity: 0.3; transition: opacity 0.2s; }
+      .msg-bubble-wrapper:hover .msg-actions { opacity: 1; }
+    `;
+    if (!document.getElementById("msg-style")) {
+      styleTag.id = "msg-style";
+      document.head.appendChild(styleTag);
+    }
+  }, []);
+
   return (
-          <div ref={containerRef} onScroll={handleScroll} style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 12, borderRadius: 12, background: "rgba(0,0,0,0.28)", border: "1px solid rgba(255,255,255,0.06)" }}>
-            {visibleMessages.map((msg, idx) => {
-              const isUser = msg.role === "user";
-              const isTool = msg.kind === "tool";
-              const fromId = msg.from || (isUser ? "user" : (activeTab === "group_chat" ? "system" : activeTab));
-              const fromName = displayName(fromId);
-              const toName = msg.to ? displayName(msg.to) : "";
-              const title = isTool
-                ? "工具日志"
-                : (isUser
-                  ? (fromId === "user" ? "你" : fromName)
-                  : (msg.from ? `${fromName}${toName ? ` → ${toName}` : ""}` : (activeTab === "group_chat" ? "系统" : activeAgentName)));
-              const isCommander = fromId === "leader" || (!msg.from && activeTab === "leader" && !isUser && !isTool);
-              const isAgentMsg = !!msg.from && msg.from.startsWith("agent");
-              const alignRight = activeTab === "group_chat" ? (isAgentMsg || (isUser && fromId === "user")) : (isUser && fromId === "user");
-              const bubbleBg = isUser
-                ? "rgba(90,140,255,0.22)"
-                : isTool
-                  ? "rgba(255,190,90,0.08)"
-                  : isCommander
-                    ? "rgba(80,200,140,0.10)"
-                    : "rgba(255,255,255,0.06)";
-              const bubbleBorder = isCommander ? "1px solid rgba(80,200,140,0.28)" : "1px solid rgba(255,255,255,0.08)";
-              const rKey = reasonKey(activeSession?.id || "none", activeTab, idx);
-              const reasonOpen = !!openReasonKeys[rKey];
-              return (
-                <div key={idx} style={{ marginBottom: 10, display: "flex", justifyContent: alignRight ? "flex-end" : "flex-start" }}>
-                  <div style={{ maxWidth: "92%", padding: "10px 12px", borderRadius: 12, whiteSpace: "pre-wrap", lineHeight: 1.5, background: bubbleBg, border: bubbleBorder }}>
-                    <div style={{ fontSize: 11, color: "#a8a8b3", marginBottom: 6, display: "flex", justifyContent: "space-between", gap: 8 }}>
-                      <span>{title}{msg.meta ? ` · ${msg.meta}` : ""}</span>
-                      <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                        {msg.reason ? <button onClick={() => toggleReason(rKey)} style={{ ...btnStyle, padding: "2px 6px", fontSize: 11 }}>{reasonOpen ? "收起思考" : "展开思考"}</button> : null}
-                        <button onClick={() => void copyText(msg.content || "", `${activeSession?.id || "none"}::${activeTab}::${idx}`)} style={{ ...btnStyle, padding: "2px 6px", fontSize: 11 }}>{copiedKey === `${activeSession?.id || "none"}::${activeTab}::${idx}` ? "已复制" : "复制"}</button>
-                        {isTool && (
-                          <button onClick={() => manualSaveClue(fromId, msg.content || "")} style={{ ...btnStyle, padding: "2px 6px", fontSize: 11, background: "rgba(80,220,140,0.18)" }}>存入情报池</button>
-                        )}
-                        {isUser && activeTab !== "group_chat" && <button onClick={() => void editAndResend(idx)} style={{ ...btnStyle, padding: "2px 6px", fontSize: 11 }}>编辑重发</button>}
-                        {activeTab !== "group_chat" && <button onClick={() => deleteMessage(idx)} style={{ ...btnStyle, padding: "2px 6px", fontSize: 11 }}>删除</button>}
-                      </span>
-                    </div>
-                    {msg.reason && reasonOpen ? <div style={{ fontSize: 12, color: "#c9c2a3", marginBottom: 6, padding: "8px", borderRadius: 8, background: "rgba(0,0,0,0.2)", border: "1px solid rgba(255,255,255,0.06)" }}>思考：{msg.reason}</div> : null}
-                    <div>{msg.content || (msg.streaming ? "..." : "")}</div>
-                    {msg.pendingAction?.type === "delete-confirm" && (
-                      <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
-                        <button style={{ ...btnStyle, background: "rgba(255,90,90,0.18)" }} disabled={sandboxBusy} onClick={() => void approvePendingDelete(activeTab, idx, msg.pendingAction!.command)}>确认执行删除</button>
-                        <button style={btnStyle} disabled={sandboxBusy} onClick={() => void rejectPendingDelete(activeTab, idx, msg.pendingAction!.command)}>拒绝</button>
-                      </div>
-                    )}
-                    {msg.pendingAction?.type === "install-confirm" && (
-                      <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
-                        <button style={{ ...btnStyle, background: "rgba(80,220,140,0.18)" }} disabled={sandboxBusy} onClick={() => void approvePendingInstall(activeTab, idx, msg.pendingAction!.command)}>同意安装</button>
-                        <button style={btnStyle} disabled={sandboxBusy} onClick={() => void rejectPendingInstall(activeTab, idx, msg.pendingAction!.command)}>拒绝</button>
-                      </div>
-                    )}
+    <div ref={containerRef} onScroll={handleScroll} style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "24px 10%", background: "#212124" }}>
+      {visibleMessages.map((msg, idx) => {
+        const isUser = msg.role === "user";
+        const isTool = msg.kind === "tool";
+        const fromId = msg.from || (isUser ? "user" : (activeTab === "group_chat" ? "system" : activeTab));
+        // 统一转换为大写的 Agent 名字（比如 agent1 -> Agent 1）
+        const fromName = displayName(fromId).replace(/^agent(\d+)$/i, "Agent $1");
+        const toName = msg.to ? displayName(msg.to) : "";
+        
+        const isCommander = fromId === "leader" || (!msg.from && activeTab === "leader" && !isUser && !isTool);
+        const isAgentMsg = !!msg.from && msg.from.startsWith("agent");
+        const alignRight = activeTab === "group_chat" ? (isAgentMsg || (isUser && fromId === "user")) : (isUser && fromId === "user");
+        
+        const rKey = reasonKey(activeSession?.id || "none", activeTab, idx);
+        const reasonOpen = !!openReasonKeys[rKey];
+        const isEditing = editingIdx === idx;
+
+        const title = isTool ? "工具日志" : (isUser ? fromName : (msg.from ? `${fromName}${toName ? ` → ${toName}` : ""}` : (activeTab === "group_chat" ? "系统" : activeAgentName)));
+
+        return (
+          <div key={idx} style={{ marginBottom: 20, display: "flex", justifyContent: alignRight ? "flex-end" : "flex-start" }}>
+            <div className="msg-bubble-wrapper" style={{ maxWidth: "85%", display: "flex", flexDirection: "column", alignItems: alignRight ? "flex-end" : "flex-start" }}>
+              
+              {isEditing ? (
+                /* 内联编辑模式 */
+                <div style={{ width: 600, maxWidth: "100%", background: "#2c2c2e", borderRadius: 12, border: "1px solid #4d6bfe", padding: 12, boxShadow: "0 4px 12px rgba(0,0,0,0.3)" }}>
+                  <textarea
+                    value={editDraft}
+                    onChange={(e) => setEditDraft(e.target.value)}
+                    style={{ width: "100%", background: "transparent", border: "none", color: "#fff", outline: "none", resize: "none", minHeight: 60, fontSize: 14, lineHeight: 1.6 }}
+                  />
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+                    <button style={{ background: "transparent", color: "#9a9aa6", border: "1px solid rgba(255,255,255,0.2)", padding: "6px 16px", borderRadius: 16, cursor: "pointer", fontSize: 13 }} onClick={() => setEditingIdx(null)}>取消</button>
+                    <button style={{ background: "#4d6bfe", color: "#fff", border: "none", padding: "6px 16px", borderRadius: 16, cursor: "pointer", fontSize: 13 }} onClick={() => { saveAndResend(editDraft); setEditingIdx(null); }}>发送</button>
                   </div>
                 </div>
-              );
-            })}
+              ) : (
+                /* 正常气泡模式 */
+                <>
+                  <div className="msg-bubble" style={{ 
+                    padding: isTool ? "12px" : (isUser ? "12px 16px" : "0"), 
+                    borderRadius: 12, 
+                    whiteSpace: "pre-wrap", 
+                    lineHeight: 1.7, 
+                    background: isUser ? "rgba(255,255,255,0.08)" : (isTool ? "#2c2c2e" : "transparent"), 
+                    border: isTool ? "1px solid rgba(255,255,255,0.08)" : "none", 
+                    fontSize: 14, 
+                    color: "#ececf0" 
+                  }}>
+                    {/* 名字/称呼显示在顶部 (DeepSeek 对于 AI 是无背景标题，对于用户是隐藏的) */}
+                    {!isUser && (
+                      <div style={{ fontSize: 12, color: "#9a9aa6", marginBottom: 6, fontWeight: 600 }}>
+                        {title}{msg.meta ? ` · ${msg.meta}` : ""}
+                      </div>
+                    )}
+                    
+                    {msg.reason && (
+      <div style={{ marginBottom: 12 }}>
+        <button onClick={() => toggleReason(rKey)} style={{ display: "flex", alignItems: "center", gap: 6, background: "transparent", border: "none", color: "#7a7a85", cursor: "pointer", fontSize: 13, padding: 0 }}>
+          <IconBrain />
+          <span>已思考 (用时约 2 秒)</span>
+          {reasonOpen ? <IconChevronUp /> : <IconChevronDown />}
+        </button>
+        {reasonOpen && (
+          <div style={{ fontSize: 13, color: "#8e8e99", marginTop: 8, padding: "10px 12px", borderRadius: 8, borderLeft: "2px solid rgba(255,255,255,0.1)", whiteSpace: "pre-wrap", lineHeight: 1.6 }}>
+            {msg.reason}
           </div>
+        )}
+      </div>
+    )}
+                    
+                    <div style={{ fontFamily: isTool ? "monospace" : "inherit", fontSize: isTool ? 12 : 14, color: isTool ? "#b0b0b8" : "#ececf0", overflowX: "auto" }}>
+                      {msg.content || (msg.streaming ? "..." : "")}
+                    </div>
+                  </div>
+
+                  {/* DeepSeek 风格悬浮操作栏 (放在气泡下方) */}
+                  {!isTool && !msg.streaming && (
+                    <div style={{ display: "flex", gap: 16, marginTop: 6, color: "#5a5a64", fontSize: 12, justifyContent: alignRight ? "flex-end" : "flex-start" }} className="msg-actions">
+                      
+                      <button onClick={() => void copyText(msg.content || "", `${activeSession?.id || "none"}::${activeTab}::${idx}`)} style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+                        <IconCopy /> {copiedKey === `${activeSession?.id || "none"}::${activeTab}::${idx}` ? "已复制" : "复制"}
+                      </button>
+                      {isUser && activeTab !== "group_chat" && (
+                        <button onClick={() => { setEditingIdx(idx); setEditDraft(msg.content); }} style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+                          <IconEdit /> 编辑
+                        </button>
+                      )}
+                      {activeTab !== "group_chat" && (
+                        <button onClick={() => deleteMessage(idx)} style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+                          <IconTrash /> 删除
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* 特殊操作按钮 (确认/安装/存储) */}
+              {msg.pendingAction?.type === "delete-confirm" && (
+                <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
+                  <button style={{ background: "rgba(255,90,90,0.18)", border: "none", color: "#ff6b6b", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void approvePendingDelete(activeTab, idx, msg.pendingAction!.command)}>确认执行删除</button>
+                  <button style={{ background: "rgba(255,255,255,0.08)", border: "none", color: "#fff", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void rejectPendingDelete(activeTab, idx, msg.pendingAction!.command)}>拒绝</button>
+                </div>
+              )}
+              {msg.pendingAction?.type === "install-confirm" && (
+                <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
+                  <button style={{ background: "rgba(80,220,140,0.18)", border: "none", color: "#80e0a0", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void approvePendingInstall(activeTab, idx, msg.pendingAction!.command)}>同意安装</button>
+                  <button style={{ background: "rgba(255,255,255,0.08)", border: "none", color: "#fff", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void rejectPendingInstall(activeTab, idx, msg.pendingAction!.command)}>拒绝</button>
+                </div>
+              )}
+              {isTool && (
+                <div style={{ marginTop: 6, display: "flex", justifyContent: alignRight ? "flex-end" : "flex-start" }} className="msg-actions">
+                  <button onClick={() => manualSaveClue(fromId, msg.content || "")} style={{ background: "transparent", border: "none", color: "rgba(80,220,140,0.8)", cursor: "pointer", display: "flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+                    + 存入情报池
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }

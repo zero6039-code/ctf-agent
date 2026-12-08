@@ -22,6 +22,7 @@ export default function SettingsModal(props: Props) {
   const updateAgentField = (id: string, field: keyof Agent, value: string) => {
     setAgents(prev => prev.map(a => (a.id === id ? { ...a, [field]: value } : a)));
   };
+  const uniqueAgents = Array.from(new Map(agents.map((a: any) => [a.id, a])).values()) as Agent[];
   return (
     <>
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 70 }} onClick={() => setIsSettingsOpen(false)}>
@@ -70,7 +71,7 @@ export default function SettingsModal(props: Props) {
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-              {agents.map((agent) => (
+              {uniqueAgents.map((agent) => (
                 <div key={agent.id} style={{ ...cardStyle, padding: 14, background: "rgba(255,255,255,0.03)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                     <div style={{ fontWeight: 700 }}>{agent.name}</div>

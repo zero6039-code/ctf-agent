@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import type { Agent, WorkspaceMount, ExecMode, DockerNetwork, PendingAction, ChatMessage, TaskItem, Session } from "./types";
 import { LEADER_PROMPT, WORKER_PROMPT } from "./prompts";
 import SettingsModal from "./components/SettingsModal";
 import DialogBox from "./components/Dialog";
 import Sidebar from "./components/Sidebar";
+import MainView from "./components/MainView";
 import { DEFAULT_AGENTS, DEFAULT_WORKSPACE_MOUNT } from "./constants";
 import { cardStyle, btnStyle, inputStyle } from "./styles";
 import MessageList from "./components/MessageList";
@@ -25,8 +27,6 @@ function App() {
   const cancelledAgentsRef = useRef<Record<string, boolean>>({});
   const handledActionsRef = useRef<Record<string, number>>({});
   const consecutiveFailuresRef = useRef<Record<string, number>>({});
-  const agentCooldownRef = useRef<Record<string, number>>({});
-  const agentTimeoutRef = useRef<Record<string, number>>({});
   const latestAgentTextRef = useRef<Record<string, {content:string; reason:string}>>({});
   const handleCompletedAgentMessageRef = useRef<(sessionId:string, agentId:string, content:string)=>Promise<void>>(async()=>{});
   const setSessions = (updater: React.SetStateAction<Session[]>) => { _setSessions((prev) => { const next = typeof updater === "function" ? (updater as (p: Session[]) => Session[])(prev) : updater; sessionsRef.current = next; return next; }); };
@@ -37,6 +37,8 @@ function App() {
   const [dockerNetwork, setDockerNetwork] = useState<DockerNetwork>("bridge");
   const dockerNetworkRef = useRef<DockerNetwork>("bridge");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const appWindow = getCurrentWindow();
+  const [isMaximized, setIsMaximized] = useState(false);
   const [inputText, setInputText] = useState("");
   const [loadingAgents, setLoadingAgents] = useState<Record<string, boolean>>({});
   const loadingAgentsRef = useRef<Record<string, boolean>>({});
@@ -381,25 +383,6 @@ function App() {
   const startAgentRun = async (sessionId: string, agentId: string, userText: string, opts?: { silentUser?: boolean; meta?: string; from?: string }) => {
     const session = getSession(sessionId); const agent = getAgent(agentId); if (!session || !agent) return;
     if (!agent.apiKey.trim()) { appendMessage(sessionId, agentId, { role: "assistant", kind: "chat", content: `❌ ${agent.name} 未配置 API Key` }); postGroup(sessionId, "system", `${agent.name} 未配置 API Key，无法执行任务。`, "error", agentId); return; }
-
-    // 1. 强制冷却：同一个 Agent 两次请求至少间隔 3 秒，避免触发并发限流
-    const now = Date.now();
-    const lastRun = agentCooldownRef.current[agentId] || 0;
-    if (now - lastRun < 3000) {
-      const waitMs = 3000 - (now - lastRun);
-      await new Promise(r => setTimeout(r, waitMs));
-    }
-    agentCooldownRef.current[agentId] = Date.now();
-
-    // 2. 卡死强制解锁：如果该 Agent 的 loading 超过 120 秒，强行重置
-    const lastTimeout = agentTimeoutRef.current[agentId] || 0;
-    if (Date.now() - lastTimeout > 120000 && loadingAgentsRef.current[agentId]) {
-      console.warn(`[Watchdog] Agent ${agentId} 疑似卡死，强制解锁`);
-      loadingAgentsRef.current[agentId] = false;
-      setLoadingAgents(prev => ({ ...prev, [agentId]: false }));
-    }
-    agentTimeoutRef.current[agentId] = Date.now();
-
     updateSessionSummary(sessionId, agentId, (opts?.silentUser ? `[系统] ${userText}` : `[用户] ${userText}`));
     if (!opts?.silentUser) appendMessage(sessionId, agentId, { role: "user", kind: "chat", content: userText, from: opts?.from || "user" });
     appendMessage(sessionId, agentId, { role: "assistant", kind: "chat", content: "", reason: "" });
@@ -1111,14 +1094,33 @@ function App() {
   };
 
   const addAgent = async () => {
-    const existingNums = agents
+    const currentAgents = agentsRef.current;
+    const currentSessions = sessionsRef.current;
+    
+    // 提取所有既有 Agent 的名字数字（忽略 ID，只看名字里的数字）
+    const existingNums = currentAgents
       .filter(a => a.role === "worker")
-      .map(a => { const m = a.id.match(/^agent(\\d+)$/); return m ? parseInt(m[1], 10) : 0; });
-    let n = 1; while (existingNums.includes(n)) n++;
-    const newId = `agent${n}`;
+      .map(a => {
+        const nameMatch = (a.name || "").match(/\d+/);
+        if (nameMatch) return parseInt(nameMatch[0], 10);
+        return 0;
+      })
+      .filter(n => n > 0);
+    
+    // 寻找最小的空缺编号
+    let n = 1;
+    while (existingNums.includes(n)) n++;
+    
+    const newId = `agent-${Date.now()}`; // 使用带时间戳的 ID 绝对防冲突
     const newAgent: Agent = { id: newId, name: `Agent ${n}`, role: "worker", apiKey: "", baseUrl: "https://integrate.api.nvidia.com/v1", model: "openai/gpt-oss-120b", systemPrompt: WORKER_PROMPT };
-    const nextAgents = [...agents, newAgent];
-    const nextSessions = sessions.map(s => ({ ...s, chats: { ...(s.chats || {}), [newId]: [{ role: "assistant", content: `我是 ${newAgent.name}，待命中。`, kind: "chat" as const }] as ChatMessage[] } }));
+    
+    const nextAgents = [...currentAgents, newAgent];
+    const nextSessions = currentSessions.map(session => {
+      const chats = { ...(session.chats || {}) };
+      chats[newId] = [{ role: "assistant", content: `我是 Agent ${n}，待命中。`, kind: "chat" as const }];
+      return { ...session, chats };
+    });
+    
     setAgents(nextAgents);
     setSessions(nextSessions);
     try { await persistConfig(nextAgents, nextSessions, activeSessionId, workspaceMount, execMode, dockerNetwork); } catch (e) { console.warn(e); }
@@ -1127,12 +1129,19 @@ function App() {
   const requestDeleteAgent = (agentId: string) => {
     const target = agents.find(a => a.id === agentId);
     if (!target || target.role !== "worker") return;
-    if (!window.confirm(`删除 ${target.name}？该 Agent 配置会从列表移除（历史消息保留在会话中）。`)) return;
+    if (!window.confirm(`删除 ${target.name}？该 Agent 的配置和聊天记录将被彻底移除。`)) return;
+    
     const nextAgents = agents.filter(a => a.id !== agentId);
-    const nextSessions = sessions.map(s => ({ ...s, activeTab: s.activeTab === agentId ? "leader" : s.activeTab }));
+    const nextSessions = sessions.map(session => {
+      const chats = { ...(session.chats || {}) };
+      delete chats[agentId];
+      // 把活跃的 Tab 切回 leader
+      return { ...session, chats, activeTab: session.activeTab === agentId ? "leader" : session.activeTab };
+    });
+    
     setAgents(nextAgents);
     setSessions(nextSessions);
-    void persistConfig(nextAgents, nextSessions, activeSessionId, workspaceMount).catch(console.warn);
+    void persistConfig(nextAgents, nextSessions, activeSessionId, workspaceMount, execMode, dockerNetwork).catch(console.warn);
   };
 
   const openAgentMenu = (e: React.MouseEvent, agentId: string) => {
@@ -1191,7 +1200,6 @@ function App() {
 
       if (done) {
         setLoadingAgents(prev => ({ ...prev, [agent_id]: false }));
-        agentTimeoutRef.current[agent_id] = Date.now();
         const doneSid = activeSessionIdRef.current;
         const doneKey = `${doneSid}:${agent_id}`;
         const buf = latestAgentTextRef.current[doneKey] || { content: "", reason: "" };
@@ -1320,154 +1328,26 @@ function App() {
   const activeClues = activeSession?.clues || [];
 
   return (
-    <div style={{ height: "100vh", overflow: "hidden", background: "radial-gradient(1200px 700px at 20% -10%, #1a1a22 0%, #0a0a0c 45%, #050506 100%)", color: "#ececf0", padding: 16, boxSizing: "border-box", fontFamily: "ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" }}>
-      <div style={{ display: "flex", gap: 16, alignItems: "stretch", height: "100%", minHeight: 0 }}>
-        <Sidebar sessions={sessions} activeSessionId={activeSessionId} setActiveSessionId={setActiveSessionId} openSessionMenu={openSessionMenu} createNewSession={createNewSession} sandboxSessionId={sandboxSessionId} execMode={execMode} dockerNetwork={dockerNetwork} workspaceMount={workspaceMount} setIsSettingsOpen={setIsSettingsOpen} />
-        <div style={{ flex: 1, ...cardStyle, padding: 16, minWidth: 0, minHeight: 0, overflow: "hidden", display: "flex", flexDirection: "column", background: "rgba(14,14,18,0.92)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 12 }}>
-            <div>
-              <div style={{ fontSize: 22, fontWeight: 700 }}>你好，总指挥官</div>
-              <div style={{ fontSize: 13, color: "#a8a8b3", marginTop: 4 }}>
-                {activeTab === "leader" ? `我是${leaderName}。我负责规划任务、派单监督、必要时联网搜索并汇总简报（不做技术排障细节）。` : activeTab === "group_chat" ? "群聊协作区：Agent 汇报/求助，指挥官统筹与搜索结果同步。" : `当前查看：${activeAgentName}。可直接下指令或用 /run 执行命令。`}
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-              <span style={{ fontSize: 11, color: "#9a9aa6", padding: "4px 8px", borderRadius: 999, border: "1px solid rgba(255,255,255,0.08)", background: "rgba(255,255,255,0.03)" }}>
-                执行模式: {execMode}{execMode === "docker" ? `/${dockerNetwork}` : ""}
-              </span>
-              <button style={btnStyle} onClick={() => void redoLast()} disabled={isCurrentLoading || sandboxBusy}>重做上一条</button>
-            </div>
-          </div>
-
-          <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap", alignItems: "center" }}>
-            {(() => {
-              const leader = agents.find(a => a.id === "leader");
-              const workers = agents.filter(a => a.id !== "leader");
-              const ordered = [
-                ...(leader ? [leader] : []),
-                { id: "group_chat", name: "群聊", role: "worker" as const, apiKey: "", baseUrl: "", model: "" },
-                { id: "info", name: "情报", role: "worker" as const, apiKey: "", baseUrl: "", model: "" },
-                ...workers,
-              ];
-              return ordered.map((a: any) => {
-                const isLoading = !!loadingAgents[a.id];
-                const isActive = activeTab === a.id;
-                return (
-                <button key={a.id}
-                  onClick={() => setActiveTab(a.id)}
-                  onContextMenu={(e) => { if (a.id !== "group_chat" && a.id !== "leader") openAgentMenu(e, a.id); }}
-                  style={{
-                    ...btnStyle,
-                    padding: "8px 10px",
-                    background: isActive ? "rgba(120,180,255,0.18)" : (isLoading ? "rgba(80,220,140,0.14)" : "rgba(255,255,255,0.05)"),
-                    borderColor: isActive ? "rgba(120,180,255,0.45)" : (isLoading ? "rgba(80,220,140,0.7)" : "rgba(255,255,255,0.12)"),
-                    boxShadow: isLoading ? "0 0 0 1px rgba(80,220,140,0.25), 0 0 14px rgba(80,220,140,0.18)" : "none",
-                    color: isLoading ? "#dfffea" : "#e8e8ea",
-                  }}>
-                  {a.id === "leader" ? "指挥官" : a.name}{isLoading ? " · 工作中" : ""}
-                </button>
-              )});
-            })()}
-            <button style={{ ...btnStyle, padding: "8px 10px", background: "rgba(120,180,255,0.10)" }} onClick={addAgent}>+ 添加 Agent</button>
-          </div>
-
-          <div style={{ marginBottom: 10, padding: 10, borderRadius: 10, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.06)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>任务清单（可派单/领取/监督）</div>
-              <div style={{ fontSize: 11, color: "#9a9aa6" }}>指挥官负责规划与监督；Agent 可协作执行</div>
-            </div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              {(activeSession?.tasks || []).filter(t => t.status !== "done").slice(0, 10).map(t => (
-                <div key={t.id} style={{ fontSize: 11, padding: "4px 8px", borderRadius: 999, border: "1px solid rgba(255,255,255,0.08)", background: t.status === "in_progress" ? "rgba(120,180,255,0.12)" : t.status === "blocked" ? "rgba(255,120,120,0.12)" : "rgba(255,255,255,0.04)", color: "#d8d8df", display: "flex", alignItems: "center", gap: 6 }}>
-                  <span>[{t.status}] {t.title}{t.assignee ? ` @${displayName(t.assignee)}` : ""}</span>
-                  <button 
-                    onClick={(e) => { 
-                      e.stopPropagation(); 
-                      updateTasks(activeSession.id, (ts) => ts.filter(x => x.id !== t.id)); 
-                    }} 
-                    style={{ background: "transparent", border: "none", color: "#ff6b6b", cursor: "pointer", padding: 0, fontSize: 14, lineHeight: 1, marginLeft: "4px" }}
-                    title="清理该任务"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-              {!((activeSession?.tasks || []).filter(t => t.status !== "done").length) && <div style={{ fontSize: 12, color: "#9a9aa6" }}>暂无进行中任务。可输入 <code>/plan 目标...</code> 让指挥官生成任务清单。</div>}
-            </div>
-          </div>
-
-          {activeTab === "info" ? (
-            <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: 12, borderRadius: 12, background: "rgba(0,0,0,0.28)", border: "1px solid rgba(255,255,255,0.06)", display: "flex", flexDirection: "column", gap: 12 }}>
-              <div style={{ fontSize: 13, color: "#a8a8b3" }}>
-                <b>情报共享池</b>：这里汇总了所有 Agent 在任务中发现的线索（端口、目录、漏洞、凭据等），执行前请先查阅，避免重复劳动。
-              </div>
-              {activeClues.length === 0 ? (
-                <div style={{ fontSize: 13, color: "#9a9aa6", textAlign: "center", padding: 20, background: "rgba(255,255,255,0.03)", borderRadius: 8 }}>
-                  暂无收集到的线索。Agent 在任务执行中提取的信息会实时显示在这里。
-                </div>
-              ) : (
-                activeClues.map(clue => (
-                  <div key={clue.id} style={{ padding: 12, borderRadius: 8, background: "rgba(120,180,255,0.06)", border: "1px solid rgba(120,180,255,0.15)" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
-                      <div style={{ fontWeight: 600, color: "#e0e0ff" }}>{clue.title}</div>
-                      <div style={{ fontSize: 11, color: "#9a9aa6" }}>{new Date(clue.createdAt).toLocaleTimeString()} | 来源: {displayName(clue.source)}</div>
-                    </div>
-                    <pre style={{ margin: 0, whiteSpace: "pre-wrap", fontSize: 12, color: "#c0c0d0", fontFamily: "monospace" }}>{clue.detail}</pre>
-                  </div>
-                ))
-              )}
-            </div>
-          ) : (
-            <MessageList 
-              activeTab={activeTab} activeSession={activeSession} messages={visibleMessages}
-              activeAgentName={activeAgentName} copiedKey={copiedKey} openReasonKeys={openReasonKeys}
-              copyText={copyText} toggleReason={toggleReason} deleteMessage={deleteMessage}
-              editAndResend={editAndResend} approvePendingDelete={approvePendingDelete}
-              rejectPendingDelete={rejectPendingDelete}
-              approvePendingInstall={approvePendingInstall}
-              manualSaveClue={manualSaveClue}
-              rejectPendingInstall={rejectPendingInstall} sandboxBusy={sandboxBusy}
-              displayName={displayName} reasonKey={reasonKey}
-            />
-          )}
-          <div style={{ marginTop: 12, display: "flex", gap: 8, alignItems: "center" }}>
-            <textarea
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void handleSend(); } }}
-              placeholder={activeTab === "group_chat" ? "群聊为协作记录区（只读）。请在指挥官或 Agent 页输入。" : activeTab === "info" ? "在此输入外部情报或手动补充的线索，回车即可存入情报池..." : (activeTab === "leader" ? "输入目标给总指挥官...（/plan 生成任务清单，/tools 查看工具）" : "输入任务或 /run <命令> ...")}
-              disabled={activeTab === "group_chat" || isCurrentLoading || sandboxBusy}
-              style={{ ...inputStyle, flex: 1, minHeight: 54, resize: "vertical" }}
-            />
-            {isCurrentLoading ? (
-              <button style={{ ...btnStyle, background: "rgba(255,120,120,0.18)" }} onClick={() => stopAgentOutput(activeTab)}>停止</button>
-            ) : (
-              <button style={{ ...btnStyle, background: "rgba(120,180,255,0.18)" }} onClick={() => void handleSend()} disabled={activeTab === "group_chat" || sandboxBusy || !inputText.trim()}>发送</button>
-            )}
-          </div>
-          <div style={{ marginTop: 8, fontSize: 12, color: "#9a9aa6" }}>
-            提示：`/run &lt;命令&gt;` 执行沙盒命令；`/tools` 查看工具；`/plan &lt;目标&gt;` 让指挥官生成任务清单；`/tasks` 查看任务；`/compact` 手动压缩上下文。删除命令会先弹确认。
-          </div>
-        </div>
-      </div>
-
-      {sessionMenu && (
-        <div style={{ position: "fixed", top: sessionMenu.y, left: sessionMenu.x, ...cardStyle, padding: 6, zIndex: 50, minWidth: 140 }} onClick={(e) => e.stopPropagation()}>
-          <button style={{ ...btnStyle, width: "100%", textAlign: "left", marginBottom: 6 }} onClick={() => { const id = sessionMenu.sessionId; setSessionMenu(null); renameSessionById(id); }}>重命名会话</button>
-          <button style={{ ...btnStyle, width: "100%", textAlign: "left", background: "rgba(255,90,90,0.12)" }} onClick={() => { const id = sessionMenu.sessionId; setSessionMenu(null); requestDeleteSession(id); }}>删除会话</button>
-        </div>
-      )}
-
-      {agentMenu && (
-        <div style={{ position: "fixed", top: agentMenu.y, left: agentMenu.x, ...cardStyle, padding: 6, zIndex: 50, minWidth: 160 }} onClick={(e) => e.stopPropagation()}>
-          <button style={{ ...btnStyle, width: "100%", textAlign: "left", marginBottom: 6 }} onClick={() => { const id = agentMenu.agentId; const a = agents.find(x=>x.id===id); setAgentMenu(null); if (a) setDialog({ type: "rename-agent", agentId: id, value: a.name }); }}>重命名 Agent</button>
-          <button style={{ ...btnStyle, width: "100%", textAlign: "left", background: "rgba(255,90,90,0.12)" }} onClick={() => { const id = agentMenu.agentId; setAgentMenu(null); requestDeleteAgent(id); }}>删除 Agent</button>
-        </div>
-      )}
-
-      <DialogBox dialog={dialog} setDialog={setDialog} sessions={sessions} setSessions={setSessions} agents={agents} setAgents={setAgents} activeSessionId={activeSessionId} workspaceMount={workspaceMount} execMode={execMode} dockerNetwork={dockerNetwork} persistConfig={persistConfig} confirmDeleteSession={confirmDeleteSession} />
-      <SettingsModal isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} agents={agents} setAgents={setAgents} execMode={execMode} setExecMode={setExecMode} dockerNetwork={dockerNetwork} setDockerNetwork={setDockerNetwork} workspaceMount={workspaceMount} setWorkspaceMount={setWorkspaceMount} handleSaveConfig={handleSaveConfig} />
-    </div>
+    <MainView
+      sessions={sessions} activeSessionId={activeSessionId} setActiveSessionId={setActiveSessionId}
+      openSessionMenu={openSessionMenu} createNewSession={createNewSession} sandboxSessionId={sandboxSessionId}
+      execMode={execMode} dockerNetwork={dockerNetwork} workspaceMount={workspaceMount}
+      setIsSettingsOpen={setIsSettingsOpen} addAgent={addAgent} activeSession={activeSession}
+      activeTab={activeTab} setActiveTab={setActiveTab} agents={agents} loadingAgents={loadingAgents}
+      openAgentMenu={openAgentMenu} displayName={displayName} visibleMessages={visibleMessages}
+      copiedKey={copiedKey} openReasonKeys={openReasonKeys} copyText={copyText} toggleReason={toggleReason}
+      deleteMessage={deleteMessage} handleSendPrefill={handleSendPrefill} approvePendingDelete={approvePendingDelete}
+      rejectPendingDelete={rejectPendingDelete} approvePendingInstall={approvePendingInstall}
+      rejectPendingInstall={rejectPendingInstall} manualSaveClue={manualSaveClue} sandboxBusy={sandboxBusy}
+      reasonKey={reasonKey} inputText={inputText} setInputText={setInputText} isCurrentLoading={isCurrentLoading}
+      handleSend={handleSend} stopAgentOutput={stopAgentOutput} sessionMenu={sessionMenu} setSessionMenu={setSessionMenu}
+      renameSessionById={renameSessionById} requestDeleteSession={requestDeleteSession} agentMenu={agentMenu}
+      setAgentMenu={setAgentMenu} requestDeleteAgent={requestDeleteAgent} dialog={dialog} setDialog={setDialog}
+      setSessions={setSessions} setAgents={setAgents} persistConfig={persistConfig}
+      confirmDeleteSession={confirmDeleteSession} isSettingsOpen={isSettingsOpen} setExecMode={setExecMode}
+      setDockerNetwork={setDockerNetwork} setWorkspaceMount={setWorkspaceMount} handleSaveConfig={handleSaveConfig}
+      appWindow={appWindow} isMaximized={isMaximized} setIsMaximized={setIsMaximized}
+    />
   );
 }
 

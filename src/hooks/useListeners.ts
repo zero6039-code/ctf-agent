@@ -249,6 +249,9 @@ export function useListeners(props: any) {
         typeof p.limit_tokens === "number" ? p.limit_tokens : null,
         typeof p.remaining_tokens === "number" ? p.remaining_tokens : null,
         typeof p.reset_ms === "number" ? p.reset_ms : null,
+        typeof p.limit_requests === "number" ? p.limit_requests : null,
+        typeof p.remaining_requests === "number" ? p.remaining_requests : null,
+        typeof p.reset_req_ms === "number" ? p.reset_req_ms : null,
       );
     });
     return () => { unlisten.then((f) => f()); };

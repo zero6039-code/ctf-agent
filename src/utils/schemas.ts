@@ -154,7 +154,10 @@ export const LEADER_TOOLS: AgentToolDef[] = [
 
 export const WORKER_TOOLS: AgentToolDef[] = [
   fnTool("search_kb", "检索安全实战经验库，获取最佳实践。", { query: S("搜索关键词，如 Nmap, SQLi, 提权") }, ["query"]),
-  fnTool("run_shell", "在沙盒里执行一条命令，自带超时，禁止交互式阻塞。", { command: S() }, ["command"]),
+  fnTool("run_shell", "在沙盒里执行一条命令，自带超时，禁止交互式阻塞。", {
+    command: S(),
+    timeout_secs: { type: "number", minimum: 10, maximum: 600, description: "命令整体超时秒数（10-600），默认按命令类型推断；全端口扫描可传 300-600，普通探测 30" },
+  }, ["command"]),
   fnTool("clue", "把已确认的事实写入共享情报池。", { title: S(), detail: S("命令 + 关键输出") }, ["title", "detail"]),
   fnTool("report", "向指挥官汇报结果；只有拿到证据才用 success。", {
     outcome: { type: "string", enum: ["success", "failed", "blocked"] },

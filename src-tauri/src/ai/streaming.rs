@@ -160,7 +160,17 @@ pub async fn stream_chat_completion(
     let mut observed_usage: Option<ApiUsage> = None;
     let mut tool_acc: Vec<ToolCall> = Vec::new();
 
-    while let Some(chunk_result) = stream.next().await {
+    loop {
+        // 空闲读超时：120s 无任何帧就中止，防止供应商断网后 Agent 串行锁永不释放。
+        let next = tokio::time::timeout(std::time::Duration::from_secs(120), stream.next()).await;
+        let chunk_result = match next {
+            Ok(Some(r)) => r,
+            Ok(None) => break,
+            Err(_) => {
+                println!("Stream idle timeout (>120s without data), aborting to release agent lock");
+                break;
+            }
+        };
         match chunk_result {
             Ok(bytes) => {
                 buffer.extend_from_slice(&bytes);

@@ -38,12 +38,20 @@ pub fn rate_limit_payload(
         .and_then(|v| v.to_str().ok())
         .and_then(parse_duration_ms)
         .or_else(|| header_u64(res, "retry-after").map(|s| s.saturating_mul(1000)));
+    let reset_req_ms = res
+        .headers()
+        .get("x-ratelimit-reset-requests")
+        .and_then(|v| v.to_str().ok())
+        .and_then(parse_duration_ms);
     RateLimitPayload {
         agent_id: agent_id.to_string(),
         session_id: session_id.to_string(),
         api_key: api_key.to_string(),
         limit_tokens: header_u64(res, "x-ratelimit-limit-tokens"),
         remaining_tokens: header_u64(res, "x-ratelimit-remaining-tokens"),
+        limit_requests: header_u64(res, "x-ratelimit-limit-requests"),
+        remaining_requests: header_u64(res, "x-ratelimit-remaining-requests"),
         reset_ms,
+        reset_req_ms,
     }
 }

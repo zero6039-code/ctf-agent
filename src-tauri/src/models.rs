@@ -162,7 +162,10 @@ pub struct RateLimitPayload {
     pub api_key: String,
     pub limit_tokens: Option<u64>,
     pub remaining_tokens: Option<u64>,
+    pub limit_requests: Option<u64>,
+    pub remaining_requests: Option<u64>,
     pub reset_ms: Option<u64>,
+    pub reset_req_ms: Option<u64>,
 }
 
 #[derive(Clone, Serialize)]

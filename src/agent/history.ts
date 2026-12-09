@@ -69,3 +69,57 @@ export function buildHistoryForAgent(
   if (extraUserText && extraUserText.trim()) msgs.push({ role: "user", content: extraUserText.trim() });
   return msgs;
 }
+
+/** 轻量估算：不拼接任何字符串，只累加长度，逻辑与 buildHistoryForAgent 对齐。
+ *  用途：runner 中为多个候选 Worker 估算 waitMs 时避免物化完整 messages。 */
+export function estimateHistoryCharsForAgent(
+  sessionId: string,
+  agentId: string,
+  extraUserText: string | undefined,
+  deps: { getSession: (id: string) => Session | null; getAgent: (id: string) => Agent | null },
+): number {
+  const { getSession, getAgent } = deps;
+  const session = getSession(sessionId); const agent = getAgent(agentId); if (!session || !agent) return 0;
+  let n = 0;
+  const prompt = (agent.systemPrompt && agent.systemPrompt.trim()) ? agent.systemPrompt : (agent.role === "leader" ? LEADER_PROMPT : WORKER_PROMPT);
+  n += prompt.length;
+  const summary = ((session.summaries || {})[agentId] || "").trim();
+  if (summary) n += 40 + summary.length;
+  for (const t of (session.tasks || []).slice(0, TASK_LIMIT)) {
+    n += 20 + String(t.title || "").slice(0, 50).length
+      + (t.assignee ? 20 : 0) + (t.notes ? 5 + String(t.notes).slice(0, 80).length : 0);
+  }
+  for (const a of (session.attempts || []).slice(0, ATTEMPT_LIMIT)) {
+    n += 20 + String(a.command || "").slice(0, 120).length + String(a.output || "").replace(/\s+/g, " ").slice(-120).length;
+  }
+  for (const c of (session.clues || []).slice(-CLUE_LIMIT)) {
+    n += 20 + String(c.title || "").slice(0, 40).length + String(c.detail || "").slice(0, 160).length;
+  }
+  const lessonKeywords = extractKeywords([
+    extraUserText || "",
+    ...(session.tasks || []).slice(0, 3).map((t: any) => `${t.title || ""} ${t.notes || ""}`),
+    ...(session.clues || []).slice(-3).map((c: any) => `${c.title || ""} ${c.detail || ""}`),
+  ].join("\n"));
+  const matchedLessons = matchLessons(
+    getLessonsSync(), lessonKeywords,
+    agent.role === "leader" ? REFLECT_LESSON_LIMIT.leader : REFLECT_LESSON_LIMIT.worker,
+  );
+  const lessonText = formatLessonsForPrompt(matchedLessons);
+  if (lessonText) n += 30 + lessonText.length;
+  if (agent.role === "worker") {
+    const hasFreshToolResult = Boolean(extraUserText && extraUserText.trim().startsWith("[TOOL_RESULT]"));
+    if (!hasFreshToolResult) {
+      const recentTool = (session.chats[agentId] || []).filter((m: any) => m.kind === "tool").slice(-1);
+      for (const t of recentTool) n += 20 + (t.content || "").slice(-1200).length;
+    }
+  }
+  const raw = (session.chats[agentId] || []).filter((m: any) => m.kind !== "tool" && (m.role === "user" || m.role === "assistant") && (m.content || "").trim());
+  const tail = raw.slice(-historyLimit(agent.role));
+  const maxLen = agent.role === "worker" ? 900 : 1200;
+  for (const m of tail) {
+    const len = m.content.trim().length;
+    n += (len > maxLen ? maxLen + 20 : len) + 20;
+  }
+  if (extraUserText && extraUserText.trim()) n += extraUserText.trim().length + 20;
+  return n;
+}

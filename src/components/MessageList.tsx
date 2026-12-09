@@ -34,7 +34,6 @@ export default function MessageList(props: Props) {
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [nowTick, setNowTick] = useState(() => Date.now());
-  const msgTimeCache = useRef<Record<string, number>>({});
   const hasStreaming = visibleMessages.some((m: any) => m.startedAt && !m.finishedAt && !m.content?.includes("无可见回复") && !m.content?.includes("失败"));
   useEffect(() => {
     if (!hasStreaming) return;
@@ -103,11 +102,7 @@ export default function MessageList(props: Props) {
         const isEditing = editingIdx === idx;
 
         const title = isTool ? "工具日志" : (isUser ? fromName : (msg.from ? `${fromName}${toName ? ` → ${toName}` : ""}` : (activeTab === "group_chat" ? "系统" : activeAgentName)));
-          const cacheKey = `${activeTab}-${idx}-${msg.content?.slice(0, 20)}-${msg.from}`;
-          if (!msgTimeCache.current[cacheKey]) {
-            msgTimeCache.current[cacheKey] = Date.now();
-          }
-          const msgTime = (msg as any).finishedAt || (msg as any).startedAt || (msg as any).timestamp || msgTimeCache.current[cacheKey];
+          const msgTime = (msg as any).finishedAt || (msg as any).startedAt || (msg as any).timestamp;
           const timeStr = msgTime ? new Date(msgTime).toLocaleTimeString('zh-CN', { hour12: false }) : "";
 
         return (

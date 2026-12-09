@@ -31,3 +31,12 @@ src-tauri/target
 src_backup_*
 *_backup_*
 src-tauri/*.txt
+
+*.bak.*
+*.bak/
+
+siva.txt
+build_kb.py
+fix_*.sh
+inject_*.sh
+force_*.sh

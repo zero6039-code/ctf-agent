@@ -111,7 +111,7 @@ export function useAgentRunner(props: any) {
   const { compactSummary, feedSummary, reflectOnOutcome } = createBackgroundTasks({
     getSession, getAgent, updateSessionSummary, setSessionSummary,
     summaryBufferRef, summaryTimerRef, summaryBusyRef,
-    reflectBusyRef, reflectLastAtRef, reflectDayRef
+    reflectBusyRef, reflectLastAtRef, reflectDayRef, postGroup
   });
 
   const runAgentOnce = createRunAgentOnce({

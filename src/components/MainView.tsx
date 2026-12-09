@@ -1,4 +1,5 @@
 import { IconSend, IconTask, cardStyle, btnStyle } from "../styles";
+import type { Session } from "../types";
 import Sidebar from "./Sidebar";
 import MessageList from "./MessageList";
 import SettingsModal from "./SettingsModal";
@@ -6,6 +7,7 @@ import DialogBox from "./Dialog";
 import KeyPoolBadge from "./KeyPoolBadge";
 
 export default function MainView(props: any) {
+  const setSessions: React.Dispatch<React.SetStateAction<Session[]>> = props.setSessions;
   const {
     sessions, activeSessionId, setActiveSessionId, openSessionMenu, createNewSession,
     sandboxSessionId, execMode, dockerNetwork, workspaceMount, setIsSettingsOpen, addAgent,
@@ -15,7 +17,7 @@ export default function MainView(props: any) {
     rejectPendingInstall, manualSaveClue, sandboxBusy, reasonKey, inputText, setInputText,
     isCurrentLoading, handleSend, stopAgentOutput, sessionMenu, setSessionMenu,
     renameSessionById, requestDeleteSession, agentMenu, setAgentMenu, requestDeleteAgent,
-    dialog, setDialog, setSessions, setAgents, persistConfig, confirmDeleteSession,
+    dialog, setDialog, setAgents, persistConfig, confirmDeleteSession,
     isSettingsOpen, setExecMode, setDockerNetwork, setWorkspaceMount, handleSaveConfig,
     allowUnsandboxed, setAllowUnsandboxed,
     backupKeys, setBackupKeys,
@@ -23,6 +25,11 @@ export default function MainView(props: any) {
   } = props;
 
   const activeClues = activeSession?.clues || [];
+  // done 用灰色 + 排最后，避免完成任务刷屏；其余保持原色。
+  const taskColor = (st: string) => st === "in_progress" ? "#4d6bfe" : st === "done" ? "#5a5a64" : "#ff5c5c";
+  const taskBg = (st: string) => st === "in_progress" ? "rgba(77, 107, 254, 0.15)" : st === "done" ? "rgba(90, 90, 100, 0.2)" : "rgba(255, 92, 92, 0.15)";
+  const taskWeight = (st: string) => st === "in_progress" ? 0 : st === "blocked" ? 1 : st === "pending" ? 2 : 3;
+  const sortedTasks = [...(activeSession?.tasks || [])].sort((a: any, b: any) => taskWeight(a.status) - taskWeight(b.status));
 
   return (
     <div style={{ height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden", background: "#212124", color: "#ececf0", boxSizing: "border-box", fontFamily: "ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" }}>
@@ -84,40 +91,40 @@ export default function MainView(props: any) {
             </div>
 
             <div style={{ display: "flex", gap: 16, flexWrap: "wrap", flex: 1, alignItems: "center" }}>
-              {(activeSession?.tasks || []).filter((t: any) => t.status !== "done").length === 0 ? (
+              {sortedTasks.length === 0 ? (
                 <div style={{ fontSize: 13, color: "#5a5a64", fontStyle: "italic", padding: "8px 0" }}>
-                  暂无进行中的任务 (输入 /plan 让指挥官生成)
+                  暂无任务 (输入 /plan 让指挥官生成)
                 </div>
               ) : (
-                (activeSession?.tasks || []).filter((t: any) => t.status !== "done").map((t: any) => (
+                sortedTasks.map((t: any) => (
                   <div key={t.id} className="task-hover-container">
                     {/* 悬浮 X 按钮 */}
                     <div className="task-close-btn" onClick={(e) => {
                       e.stopPropagation();
-                      setSessions(prev => prev.map(s => s.id === activeSession?.id ? { ...s, tasks: s.tasks.filter((x: any) => x.id !== t.id) } : s));
+                      setSessions(prev => prev.map(s => s.id === activeSession?.id ? { ...s, tasks: (s.tasks || []).filter(x => x.id !== t.id) } : s));
                     }}>✕</div>
                     {/* 类似群星的发光圆形图标 */}
                     <div className="task-item-icon" style={{ 
                       width: 36, height: 36, borderRadius: "50%",
                       display: "flex", alignItems: "center", justifyContent: "center",
-                      background: t.status === "in_progress" ? "rgba(77, 107, 254, 0.15)" : "rgba(255, 92, 92, 0.15)", 
-                      border: `2px solid ${t.status === "in_progress" ? "#4d6bfe" : "#ff5c5c"}`,
-                      boxShadow: `0 0 12px ${t.status === "in_progress" ? "rgba(77, 107, 254, 0.4)" : "rgba(255, 92, 92, 0.4)"}`,
-                      cursor: "pointer", color: t.status === "in_progress" ? "#4d6bfe" : "#ff5c5c"
+                      background: taskBg(t.status), 
+                      border: `2px solid ${taskColor(t.status)}`,
+                      boxShadow: t.status === "in_progress" ? "0 0 12px rgba(77, 107, 254, 0.4)" : "none",
+                      cursor: "pointer", color: taskColor(t.status)
                     }}>
                       <IconTask />
                     </div>
 
                     {/* 悬停毛玻璃弹窗 */}
                     <div className="task-hover-content">
-                      <div style={{ fontSize: 13, fontWeight: 600, color: t.status === "in_progress" ? "#4d6bfe" : "#ff5c5c", marginBottom: 10, borderBottom: "1px solid rgba(255,255,255,0.1)", paddingBottom: 8, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: taskColor(t.status), marginBottom: 10, borderBottom: "1px solid rgba(255,255,255,0.1)", paddingBottom: 8, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
         <IconTask /> 任务详情
       </div>
       <button onClick={(e) => { 
         e.stopPropagation(); 
         // 默认提供前端状态移除逻辑，若已有具体 deleteTask 方法请替换此段
-        setSessions(prev => prev.map(s => s.id === activeSession?.id ? { ...s, tasks: s.tasks.filter((x: any) => x.id !== t.id) } : s));
+        setSessions(prev => prev.map(s => s.id === activeSession?.id ? { ...s, tasks: (s.tasks || []).filter(x => x.id !== t.id) } : s));
       }} style={{ background: "transparent", border: "none", color: "#9a9aa6", cursor: "pointer", fontSize: 14, padding: 0, display: "flex", transition: "color 0.2s" }} onMouseEnter={(e) => e.currentTarget.style.color = "#ff5c5c"} onMouseLeave={(e) => e.currentTarget.style.color = "#9a9aa6"}>✕</button>
     </div>
                       <div style={{ fontSize: 13, color: "#ececf0", marginBottom: 10, lineHeight: 1.5 }}>{t.title}</div>

@@ -36,7 +36,7 @@ pub async fn sandbox_exec(
         return Err("UNSANDBOXED_MODE_REQUIRES_ACK: wsl/windows 模式会直接操作宿主机，请先在设置中勾选知悉风险并确认。".into());
     }
     let network = docker_network.unwrap_or_else(|| "bridge".to_string()).to_lowercase();
-    let timeout_ms = timeout_secs.unwrap_or(120).max(1) * 1000;
+    let timeout_ms = timeout_secs.unwrap_or(120).clamp(10, 600) * 1000;
 
     let (mut child, label) = match mode.as_str() {
         "docker" => {

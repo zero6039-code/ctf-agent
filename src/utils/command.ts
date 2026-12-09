@@ -356,3 +356,11 @@ export function buildFailureHint(errText: string, command: string, execMode: Exe
 
   return hints.length ? `诊断：${hints.join("；")}` : "诊断：命令执行异常，请根据上面的原始输出判断原因，不要盲目重试同一命令。";
 }
+
+/** 命令类型 → 默认超时（秒）。仅在模型未显式声明 timeout_secs 时兜底。 */
+export function guessTimeout(command: string): number {
+  if (/nmap[^|;]*-p\s*-?\s*1?-|nmap[^|;]*--top-ports\s*(1000|2000|5000)|masscan/i.test(command)) return 600;
+  if (/nmap/i.test(command)) return 180;
+  if (/gobuster|ffuf|feroxbuster|dirb|sqlmap|hydra/i.test(command)) return 120;
+  return 30;
+}

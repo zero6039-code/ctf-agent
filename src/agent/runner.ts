@@ -8,6 +8,7 @@ import {
 } from "../utils/keyPool";
 import { MAX_AUTO_RETRY, MAX_SESSION_API_FAILS, withJitter } from "./constants";
 import { buildHistoryForAgent } from "./history";
+import { estimateHistoryCharsForAgent } from "./history";
 import type { Session, Agent } from "../types";
 
 export type RunnerDeps = {
@@ -86,8 +87,8 @@ export function createRunAgentOnce(deps: RunnerDeps) {
               const sameBaseUrl = String(candidate.baseUrl || "").replace(/\/+$/, "").toLowerCase() === String(agent.baseUrl || "").replace(/\/+$/, "").toLowerCase();
               if (sameBaseUrl && candidateKeys.every((k) => agentKeys.includes(k))) continue;
               registerKeys(candidate.id, candidate.baseUrl, candidateKeys);
-              const candidateMessages = buildHistoryForAgent(sessionId, candidate.id, userText + extraHint, { getSession, getAgent });
-              const candidateCost = estimateTokens(JSON.stringify(candidateMessages)) + 1024;
+              const candidateChars = estimateHistoryCharsForAgent(sessionId, candidate.id, userText + extraHint, { getSession, getAgent });
+              const candidateCost = Math.ceil(candidateChars / 4) + estimateTokens(JSON.stringify(toolsForAgent)) + 1024;
               const candidateWait = previewKeyWaitMs(candidate.id, candidate.baseUrl, candidateCost, defaultTpmBudget(candidate.baseUrl, candidate.id));
               if (candidateWait !== null && candidateWait < targetWait) {
                 target = candidate;

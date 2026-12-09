@@ -18,12 +18,20 @@ export function parseAction(text: string): any | null {
   }
 
   // 3) 在全文里从每个 '{' 位置尝试截到后面的 '}'（兼容前后有自然语言）
+  //    真实复杂度最坏 O(n^3)：n 个 '{' × n 个 '}' × 每次 slice+parse 的 O(n)。
+  //    这里加双闸：超长文本跳过、总尝试次数上限，避免长日志/exploit 卡主线程。
   const candidates: any[] = [];
-  for (let i = 0; i < t.length; i++) {
-    if (t[i] !== "{") continue;
-    for (let j = t.lastIndexOf("}"); j > i; j = t.lastIndexOf("}", j - 1)) {
-      v = tryParse(t.slice(i, j + 1));
-      if (v) { candidates.push(v); break; }
+  const MAX_SCAN_LEN = 8000;
+  const MAX_TRIES = 200;
+  if (t.length <= MAX_SCAN_LEN) {
+    let tries = 0;
+    outer: for (let i = 0; i < t.length; i++) {
+      if (t[i] !== "{") continue;
+      for (let j = t.lastIndexOf("}"); j >= i + 1; j = t.lastIndexOf("}", j - 1)) {
+        if (++tries > MAX_TRIES) break outer;
+        v = tryParse(t.slice(i, j + 1));
+        if (v) { candidates.push(v); break; }
+      }
     }
   }
   // 优先返回含 action 的对象，且倾向最后一个（通常是最终动作）

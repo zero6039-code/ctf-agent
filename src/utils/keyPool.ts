@@ -12,6 +12,10 @@ export type ApiKeyEntry = {
   remainingTokens?: number;
   /** 供应商剩余额度重置时间（epoch ms，若已知）。 */
   resetAt?: number;
+  /** 供应商剩余 RPM（若已知）。undefined = 网关未返回，不参与限流。 */
+  remainingRequests?: number;
+  /** RPM 重置时间（epoch ms），与 resetAt 独立。 */
+  requestResetAt?: number;
 };
 
 type Pool = {
@@ -22,6 +26,8 @@ type Pool = {
   lastRequestTokens: number;
   // 从 x-ratelimit-limit-tokens 学到的真实 TPM 上限
   limitTokens?: number;
+  // 从 x-ratelimit-limit-requests 学到的 RPM 上限（仅诊断）
+  limitRequests?: number;
 };
 
 const pools: Record<string, Pool> = {};
@@ -62,14 +68,20 @@ export function learnRateLimit(
   limitTokens?: number | null,
   remainingTokens?: number | null,
   resetMs?: number | null,
+  limitRequests?: number | null,
+  remainingRequests?: number | null,
+  resetReqMs?: number | null,
 ) {
   const pool = pools[scopeId(agentId, baseUrl)];
   if (!pool) return;
   if (typeof limitTokens === "number" && limitTokens > 0) pool.limitTokens = limitTokens;
+  if (typeof limitRequests === "number" && limitRequests > 0) pool.limitRequests = limitRequests;
   const entry = pool.entries.find((e) => e.key === key);
   if (!entry) return;
   if (typeof remainingTokens === "number") entry.remainingTokens = Math.max(0, remainingTokens);
+  if (typeof remainingRequests === "number") entry.remainingRequests = Math.max(0, remainingRequests);
   if (typeof resetMs === "number") entry.resetAt = Date.now() + Math.max(0, resetMs);
+  if (typeof resetReqMs === "number") entry.requestResetAt = Date.now() + Math.max(0, resetReqMs);
 }
 
 /**
@@ -161,11 +173,22 @@ export function pickKey(
   const budget = pool.limitTokens || tpmBudget;
   const budgetFits = requestCost <= budget;
   // 供应商给了 remaining/resetAt 时以它为准，否则退回本地 60 秒窗口估算。
+  for (const e of pool.entries) {
+    if (e.requestResetAt != null && e.requestResetAt <= now) {
+      e.remainingRequests = undefined;
+      e.requestResetAt = undefined;
+    }
+  }
+  const rpmExhausted = (e: ApiKeyEntry) =>
+    e.remainingRequests != null &&
+    (!e.requestResetAt || e.requestResetAt > now) &&
+    e.remainingRequests <= 0;
   const providerRemaining = (e: ApiKeyEntry) =>
     e.remainingTokens != null && (!e.resetAt || e.resetAt > now) ? e.remainingTokens : null;
 
   const fits = (e: ApiKeyEntry) => {
     if (e.cooldownUntil > now) return false;
+    if (rpmExhausted(e)) return false;
     const remaining = providerRemaining(e);
     if (remaining != null) return remaining >= requestCost;
     if (budgetFits) return e.tokensThisMinute + requestCost <= budget;
@@ -190,6 +213,7 @@ export function pickKey(
   // 计算最早可用的时间：冷却结束 +（如果超预算）60 秒窗口重置，二者必须同时满足
   const availableAt = (e: ApiKeyEntry) => {
     let at = now;
+    if (rpmExhausted(e)) at = Math.max(at, e.requestResetAt || e.windowStart + 60000);
     const remaining = providerRemaining(e);
     if (remaining != null) {
       if (remaining < requestCost) at = Math.max(at, e.resetAt || e.windowStart + 60000);
@@ -233,6 +257,16 @@ export function previewKeyWaitMs(
       e.remainingTokens = undefined;
       e.resetAt = undefined;
     }
+    if (e.requestResetAt != null && e.requestResetAt <= now) {
+      e.remainingRequests = undefined;
+      e.requestResetAt = undefined;
+    }
+    if (e.remainingRequests != null &&
+        (!e.requestResetAt || e.requestResetAt > now) &&
+        e.remainingRequests <= 0) {
+      soonest = Math.min(soonest, Math.max(now, e.requestResetAt || now));
+      continue;
+    }
     const remaining =
       e.remainingTokens != null && (!e.resetAt || e.resetAt > now) ? e.remainingTokens : null;
     let availableAt: number;
@@ -266,6 +300,8 @@ export function markRateLimited(
   entry.cooldownUntil = Math.max(entry.cooldownUntil, Date.now() + waitMs);
   entry.remainingTokens = 0;
   entry.resetAt = Math.max(entry.resetAt || 0, Date.now() + waitMs);
+  entry.remainingRequests = 0;
+  entry.requestResetAt = Math.max(entry.requestResetAt || 0, Date.now() + waitMs);
   return waitMs;
 }
 
@@ -305,7 +341,12 @@ export function availableKeyCount(agentId: string, baseUrl: string): number {
   const pool = pools[scopeId(agentId, baseUrl)];
   if (!pool) return 0;
   const now = Date.now();
-  return pool.entries.filter((e) => e.cooldownUntil <= now).length;
+  return pool.entries.filter((e) => {
+    if (e.cooldownUntil > now) return false;
+    const r = e.remainingRequests != null &&
+      (!e.requestResetAt || e.requestResetAt > now) ? e.remainingRequests : null;
+    return !(r != null && r <= 0);
+  }).length;
 }
 
 export type PoolStatus = {
@@ -341,7 +382,12 @@ export function poolStatus(agentId: string, baseUrl: string): PoolStatus {
     if (e.cooldownUntil > now) cooling += 1;
     const remaining =
       e.remainingTokens != null && (!e.resetAt || e.resetAt > now) ? e.remainingTokens : null;
+    const rpmOut =
+      e.remainingRequests != null &&
+      (!e.requestResetAt || e.requestResetAt > now) &&
+      e.remainingRequests <= 0;
     let available = now;
+    if (rpmOut) available = Math.max(available, e.requestResetAt || e.windowStart + 60000);
     if (remaining != null) {
       if (remaining < nextCost) available = Math.max(available, e.resetAt || e.windowStart + 60000);
     } else {

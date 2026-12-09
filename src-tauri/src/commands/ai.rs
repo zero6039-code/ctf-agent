@@ -8,6 +8,20 @@ fn is_groq(base_url: &str) -> bool {
     base_url.to_ascii_lowercase().contains("api.groq.com")
 }
 
+// 推理模型的 reasoning_content 与 content/tool_calls 共用 completion 预算；
+// 4096 常被 reasoning 耗尽，导致 content 与 tool_calls 均为空 → 前端反复重试。
+// 宽松匹配：误报仅多花 token，漏报才会复现"想了很久没输出"。
+fn is_reasoning_model(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.contains("reasoning")
+        || m.contains("nemotron")
+        || m.contains("qwq")
+        || m.contains("thinking")
+        || m.contains("deepseek-reasoner")
+        || m.contains("-r1") || m.ends_with("r1") || m.starts_with("r1")
+        || m.starts_with("o1") || m.starts_with("o3") || m.starts_with("o4")
+}
+
 fn supports_strict(base_url: &str) -> bool {
     let u = base_url.to_ascii_lowercase();
     u.contains("api.groq.com") || u.contains("api.openai.com")
@@ -40,6 +54,7 @@ pub async fn call_ai_agent(
 
     let client = reqwest::Client::builder()
         .no_proxy()
+        .connect_timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("创建 HTTP Client 失败: {}", e))?;
 
@@ -86,7 +101,7 @@ pub async fn call_ai_agent(
             model: model.clone(),
             messages: messages.clone(),
             temperature: 0.6,
-            max_tokens: 4096,
+            max_tokens: if is_reasoning_model(&model) { 8192 } else { 4096 },
             stream: strategy.stream,
             stream_options: if strategy.stream && strategy.with_usage {
                 Some(StreamOptions { include_usage: true })

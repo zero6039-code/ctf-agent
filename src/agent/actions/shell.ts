@@ -1,4 +1,5 @@
 import type { ActionCtx } from "./types";
+import { violatesSandboxPolicy } from "../sandboxPolicy";
 
 export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   const { sessionId, agentId, agent, action, postGroup, requestOrRunCommand, startAgentRun } = ctx;
@@ -12,6 +13,17 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
     return;
   }
 
+  const violation = violatesSandboxPolicy(cmd);
+  if (violation) {
+    postGroup(sessionId, "system", `已拦截违反沙盒策略的命令：${violation}`, "error", agentId);
+    await startAgentRun(sessionId, agentId,
+      `[SYSTEM] 你的命令被拦截：${violation}\n请立即改用允许的工具重新输出一个 run_shell。`,
+      { silentUser: true });
+    return;
+  }
+
   postGroup(sessionId, agentId, `收到，准备执行命令：${cmd}`, "run_shell");
-  await requestOrRunCommand(agentId, cmd, sessionId, true);
+  const raw = Number(action.timeout_secs);
+  const timeoutSecs = Number.isFinite(raw) ? Math.min(600, Math.max(10, Math.round(raw))) : undefined;
+  await requestOrRunCommand(agentId, cmd, sessionId, true, timeoutSecs);
 }

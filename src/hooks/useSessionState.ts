@@ -31,7 +31,7 @@ export function useSessionState() {
     setSessions(prev => prev.map(s => {
       if (s.id !== sessionId) return s;
       const chats = { ...(s.chats || {}) };
-      const arr = [...(chats[agentId] || [])]; arr.push(msg);
+      const arr = [...(chats[agentId] || [])]; arr.push({ timestamp: Date.now(), ...msg });
       const limit = agentId === "group_chat" ? 120 : 80;
       chats[agentId] = arr.length > limit ? arr.slice(-limit) : arr;
       return { ...s, chats };

@@ -2,6 +2,21 @@ import type { ActionCtx } from "./types";
 import { MAX_BATCH_TASKS, DELEGATE_REQUIRED_EXAMPLE, DELEGATE_BATCH_REQUIRED_EXAMPLE } from "../constants";
 import { nowId } from "../../utils/id";
 import { readDelegateSpec, validateDelegateSpec, formatDelegateBody } from "../delegate";
+import { taskFingerprint, findDuplicateTask, REDO_RE } from "../fingerprint";
+
+// 代码兜底：拦截对过大网段（/21 及以上，即 2048+ IP）的主动扫描。
+// 无 CIDR 或 bits>=22（/22 及更小网段）放行；命中返回原因字符串。
+function hasOverlyBroadScan(commands: string[]): string | null {
+  for (const c of commands) {
+    const m = c.match(/\/(\d{1,2})\b/);
+    if (!m) continue;
+    const bits = Number(m[1]);
+    if (bits < 22 && /\b(nmap|masscan|ping|arp-scan)\b/i.test(c)) {
+      return `命令里出现 /${bits} 网段扫描（${c.slice(0, 80)}...），范围过大`;
+    }
+  }
+  return null;
+}
 
 export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
   const { sessionId, agentId, action, getSession, getAgent, postGroup, upsertTask, startAgentRun, pickWorker, bumpRetry, clearRetry, agentsRef } = ctx;
@@ -9,7 +24,8 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
   const items = rawItems.slice(0, MAX_BATCH_TASKS);
   const reserved = new Set<string>();
   const seenGoals = new Set<string>();
-  const assigned: { target: any; spec: any }[] = [];
+  const seenFps = new Set<string>();
+  const assigned: { target: any; spec: any; fp: string | null }[] = [];
   const skipped: string[] = [];
   
   if (rawItems.length > MAX_BATCH_TASKS) skipped.push(`超出单批上限，${rawItems.length - MAX_BATCH_TASKS} 项未派出`);
@@ -23,6 +39,8 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
     });
     const specError = validateDelegateSpec(spec.goal, spec.commands, spec.doneWhen);
     if (specError) { skipped.push(`第 ${i + 1} 项：${specError}`); continue; }
+    const broad = hasOverlyBroadScan(spec.commands);
+    if (broad) { skipped.push(`第 ${i + 1} 项：${broad}，已拦截`); continue; }
     const goalKey = spec.goal.replace(/\s+/g, " ").toLowerCase();
     if (seenGoals.has(goalKey)) { skipped.push(`第 ${i + 1} 项：目标重复`); continue; }
 
@@ -40,9 +58,16 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
     }
     if (!target) { skipped.push(`第 ${i + 1} 项：没有可分配的其他 Worker`); continue; }
     if (reserved.has(target.id)) { skipped.push(`第 ${i + 1} 项：同批次 Worker 冲突`); continue; }
+    const fp = taskFingerprint(`${spec.goal} ${spec.commands.join(" ")}`);
+    if (fp) {
+      if (seenFps.has(fp)) { skipped.push(`第 ${i + 1} 项：同批同指纹 ${fp}`); continue; }
+      const dup = findDuplicateTask(getSession(sessionId)?.tasks, fp);
+      if (dup?.status === "done" && !REDO_RE.test(spec.goal)) { skipped.push(`第 ${i + 1} 项：与已完成「${dup.title}」同指纹 ${fp}`); continue; }
+      seenFps.add(fp);
+    }
     reserved.add(target.id);
     seenGoals.add(goalKey);
-    assigned.push({ target, spec });
+    assigned.push({ target, spec, fp });
   }
 
   if (!assigned.length) {
@@ -63,14 +88,14 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
   const labels = assigned.map(({ target, spec }) => `${target.name}:${spec.goal.slice(0, 50)}`);
   postGroup(sessionId, "leader", `并行扇出 ${assigned.length} 个子任务（${batchId}）：${labels.join("；")}`, "delegate");
 
-  for (const { target, spec } of assigned) {
+  for (const { target, spec, fp } of assigned) {
     const boardTitle = spec.goal.slice(0, 60);
     const boardNotes = `完成条件: ${spec.doneWhen.slice(0, 120)}；命令: ${spec.commands.join(" | ").slice(0, 240)}；批次: ${batchId}`;
     const existingTask = (getSession(sessionId)?.tasks || []).find((t: any) =>
       t.status !== "done" && t.title === boardTitle && (!t.assignee || t.assignee === "any" || t.assignee === target.id)
     );
-    if (existingTask) upsertTask(sessionId, { id: existingTask.id, status: "in_progress", assignee: target.id, notes: boardNotes });
-    else upsertTask(sessionId, { title: boardTitle, status: "in_progress", assignee: target.id, notes: boardNotes });
+    if (existingTask) upsertTask(sessionId, { id: existingTask.id, status: "in_progress", assignee: target.id, notes: boardNotes, fingerprint: fp ?? undefined });
+    else upsertTask(sessionId, { title: boardTitle, status: "in_progress", assignee: target.id, notes: boardNotes, fingerprint: fp ?? undefined });
     postGroup(sessionId, target.id, "已收到并行子任务，开始执行。", "ack", "leader");
     void startAgentRun(sessionId, target.id, `来自指挥官的并行子任务（批次 ${batchId}）：\n${formatDelegateBody(spec)}\n\n这是与其他 Agent 同时执行的独立子任务。只完成本项，不要等待或重复其他 Worker 的工作；任务已在你名下，禁止 claim_task。完成后立即输出 report JSON（含 outcome / evidence），失败或受阻也如实 report。`, { from: "leader" });
   }
@@ -100,6 +125,15 @@ export async function handleDelegate(ctx: ActionCtx): Promise<void> {
     }
   }
   
+  const broad = hasOverlyBroadScan(spec.commands);
+  if (broad) {
+    postGroup(sessionId, "system", `⚠️ 已拦截过宽范围的扫描派单：${broad}。`, "notice", agentId);
+    void startAgentRun(sessionId, "leader",
+      `[SCAN_TOO_BROAD]\n${broad}\n请明确目标主机/域名后重新 delegate，不要扫描整个网段。若确实需要内网发现，请先用 message 向用户确认范围。`,
+      { silentUser: true });
+    return;
+  }
+
   const displayTask = (spec.goal || legacyTask).trim();
   if (!displayTask) { postGroup(sessionId, "leader", `派单失败：缺少任务内容。原始内容：${content}`, "error"); return; }
   
@@ -126,6 +160,22 @@ export async function handleDelegate(ctx: ActionCtx): Promise<void> {
   const boardNotes = structured
     ? `完成条件: ${spec.doneWhen.slice(0, 120)}；命令: ${spec.commands.join(" | ").slice(0, 240)}`
     : "派单自动创建";
+  const fp = taskFingerprint(`${spec.goal} ${spec.commands.join(" ")}`);
+  const dup = findDuplicateTask(getSession(sessionId)?.tasks, fp);
+  if (dup?.status === "done" && !REDO_RE.test(spec.goal)) {
+    postGroup(sessionId, "system",
+      `⚠️ 与已完成任务「${dup.title}」同类（指纹 ${fp}），已拦截。若需重做请在 task_goal 写明原因。`,
+      "notice", agentId);
+    void startAgentRun(sessionId, "leader",
+      `[DUPLICATE_BLOCKED]\n派单「${spec.goal}」与已完成「${dup.title}」同指纹 ${fp}，被拦截。\n先看共享台账；结论仍成立就直接推进下一步；必须重做时在 goal 写"为什么要重做"。`,
+      { silentUser: true });
+    return;
+  }
+  if (dup?.status === "in_progress") {
+    postGroup(sessionId, "system",
+      `ℹ️ 已有进行中任务「${dup.title}」同指纹 ${fp}；如属并行角度不同，请在 task_goal 说明。`,
+      "notice", agentId);
+  }
   postGroup(sessionId, "leader", `派单给 ${target.name}${isAuto ? "（自动选择）" : ""}：${spec.goal || legacyTask}`, "delegate", target.id);
   postGroup(sessionId, target.id, "已收到任务，开始执行。", "ack", "leader");
   
@@ -133,9 +183,9 @@ export async function handleDelegate(ctx: ActionCtx): Promise<void> {
     t.status !== "done" && (t.title === boardTitle || displayTask.includes(t.title) || t.title.includes(boardTitle.slice(0, 20)))
   );
   if (existingTask) {
-    upsertTask(sessionId, { id: existingTask.id, status: "in_progress", assignee: target.id, notes: boardNotes });
+    upsertTask(sessionId, { id: existingTask.id, status: "in_progress", assignee: target.id, notes: boardNotes, fingerprint: fp ?? undefined });
   } else {
-    upsertTask(sessionId, { title: boardTitle, status: "in_progress", assignee: target.id, notes: boardNotes });
+    upsertTask(sessionId, { title: boardTitle, status: "in_progress", assignee: target.id, notes: boardNotes, fingerprint: fp ?? undefined });
   }
   
   await startAgentRun(sessionId, target.id, `来自指挥官的任务：\n${taskBody}\n\n请直接执行，任务已在你名下，不要 claim_task。先看共享台账，不要重复已失败命令；需要命令就输出 run_shell JSON；需要联网搜索就 request_web；缺工具就 request_install；遇到问题可在群聊 message 求助其他 Agent；完成后输出 report JSON（含 outcome: success/failed/blocked）。`, { from: "leader" });

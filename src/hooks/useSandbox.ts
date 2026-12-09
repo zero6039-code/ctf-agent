@@ -1,17 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
-import { buildFailureHint, needsDeleteConfirmation } from "../utils/command";
+import { buildFailureHint, needsDeleteConfirmation, guessTimeout } from "../utils/command";
 
 export function useSandbox(props: any) {
   const { activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, allowUnsandboxedRef, setSandboxBusyFor, isSandboxBusy, setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent, startAgentRun, upsertAttempt } = props;
 
-  const runSandboxCommand = async (agentId: string, command: string, allowDelete = false, sessionIdOverride?: string) => {
+  const runSandboxCommand = async (agentId: string, command: string, allowDelete = false, sessionIdOverride?: string, timeoutSecs?: number) => {
     const sessionId = sessionIdOverride || activeSession?.id || activeSessionIdRef.current; if (!sessionId) return;
     setSandboxBusyFor(sessionId, agentId, true);
     setLoadingAgents((prev: any) => ({ ...prev, [agentId]: true }));
     appendMessage(sessionId, agentId, { role: "assistant", content: `[sandbox:${sessionId}] 准备执行...\n`, kind: "tool", timestamp: Date.now(), streaming: true });
     try {
       await invoke("sandbox_exec", {
-        agentId, sessionId, command, timeoutSecs: 120,
+        agentId, sessionId, command, timeoutSecs: timeoutSecs ?? guessTimeout(command),
         workspaceHostPath: workspaceMountRef.current.enabled && workspaceMountRef.current.hostPath.trim() ? workspaceMountRef.current.hostPath.trim() : null,
         allowDelete, execMode: execModeRef.current, dockerNetwork: dockerNetworkRef.current,
         unsandboxedAck: allowUnsandboxedRef?.current === true,
@@ -32,7 +32,7 @@ export function useSandbox(props: any) {
     }
   };
 
-  const requestOrRunCommand = async (agentId: string, command: string, sessionIdOverride?: string, fromAgent = false) => {
+  const requestOrRunCommand = async (agentId: string, command: string, sessionIdOverride?: string, fromAgent = false, timeoutSecs?: number) => {
     const sessionId = sessionIdOverride || activeSession?.id || activeSessionIdRef.current; if (!sessionId) return;
     if (!fromAgent) appendMessage(sessionId, agentId, { role: "user", content: `/run ${command}`, kind: "chat" });
     else postGroup(sessionId, agentId, `请求执行命令：\`${command}\``, "tool_request");
@@ -41,7 +41,7 @@ export function useSandbox(props: any) {
       postGroup(sessionId, "system", `危险命令待确认（${agentId}）：${command}`, "approval");
       return;
     }
-    await runSandboxCommand(agentId, command, false, sessionId);
+    await runSandboxCommand(agentId, command, false, sessionId, timeoutSecs);
   };
 
   const approvePendingDelete = async (agentId: string, msgIndex: number, command: string) => {

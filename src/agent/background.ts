@@ -21,13 +21,14 @@ type BgDeps = {
   reflectBusyRef: React.MutableRefObject<Record<string, boolean>>;
   reflectLastAtRef: React.MutableRefObject<Record<string, number>>;
   reflectDayRef: React.MutableRefObject<{ day: string; count: number }>;
+  postGroup: (sid: string, from: string, content: string, meta?: string, to?: string) => void;
 };
 
 export function createBackgroundTasks(deps: BgDeps) {
   const {
     getSession, getAgent, updateSessionSummary, setSessionSummary,
     summaryBufferRef, summaryTimerRef, summaryBusyRef,
-    reflectBusyRef, reflectLastAtRef, reflectDayRef
+    reflectBusyRef, reflectLastAtRef, reflectDayRef, postGroup
   } = deps;
 
   const summaryKeyOf = (sessionId: string, agentId: string) => `${sessionId}::${agentId}`;
@@ -194,7 +195,7 @@ export function createBackgroundTasks(deps: BgDeps) {
       const items = extractLessons(String(result?.content || ""));
       if (items.length) {
         const merged = await recordLessons(items);
-        console.info(`[reflect] ${agent.name} 沉淀 ${items.length} 条经验，经验库共 ${merged.length} 条`);
+        postGroup(sessionId, "system", `🧠 已从本次复盘沉淀 ${items.length} 条经验（经验库累计 ${merged.length} 条），下次类似场景自动参考。`, "notice");
       }
       const used = Number(result?.usage?.total_tokens || 0);
       if (used > 0) adjustTokens(agent.id, agent.baseUrl, picked.key, reserved, used);

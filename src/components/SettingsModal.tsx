@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { ensureLessonsLoaded, type Lesson } from "../utils/lessons";
 import type { Agent, ExecMode, DockerNetwork, WorkspaceMount } from "../types";
 import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
 import { cardStyle, btnStyle, inputStyle } from "../styles";
@@ -39,6 +40,11 @@ type Props = {
 export default function SettingsModal(props: Props) {
   const { isSettingsOpen, setIsSettingsOpen, agents, setAgents, execMode, setExecMode, dockerNetwork, setDockerNetwork, workspaceMount, setWorkspaceMount, backupKeys, setBackupKeys, allowUnsandboxed, setAllowUnsandboxed, handleSaveConfig } = props;
   const [customModelIds, setCustomModelIds] = useState<Record<string, boolean>>({});
+  const [lessons, setLessons] = useState<Lesson[]>([]);
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    void ensureLessonsLoaded().then(setLessons);
+  }, [isSettingsOpen]);
   if (!isSettingsOpen) return null;
 
   const handleExecModeChange = (next: ExecMode) => {
@@ -98,6 +104,21 @@ export default function SettingsModal(props: Props) {
               <div style={{ fontSize: 12, color: "#a8a8b3", marginTop: 4 }}>API Key 明文显示（本地自用）。供应商 / 模型推荐 / Key 校验均由 Base URL 实时推导，不需要改配置文件。</div>
             </div>
             <button style={btnStyle} onClick={() => setIsSettingsOpen(false)}>关闭</button>
+          </div>
+
+          <div style={{ ...cardStyle, padding: 14, marginBottom: 14, background: "rgba(255,255,255,0.03)" }}>
+            <div style={{ fontWeight: 600, marginBottom: 8 }}>🧠 经验库（{lessons.length} 条，仅复盘沉淀，只读）</div>
+            {lessons.length === 0
+              ? <div style={hintStyle}>暂无经验，完成任务并触发复盘后会出现。</div>
+              : <ul style={{ maxHeight: 220, overflowY: "auto", paddingLeft: 18, fontSize: 12, lineHeight: 1.6, margin: 0 }}>
+                  {[...lessons].reverse().map((l) => (
+                    <li key={l.id} style={{ marginBottom: 6 }}>
+                      <b>[{l.category}]</b> {l.lesson}
+                      {l.whenToUse ? `（适用：${l.whenToUse}）` : ""}
+                      {l.reusablePattern ? `｜模式：${l.reusablePattern}` : ""}
+                    </li>
+                  ))}
+                </ul>}
           </div>
 
           <div style={{ ...cardStyle, padding: 14, marginBottom: 14, background: "rgba(255,255,255,0.03)" }}>
@@ -276,6 +297,11 @@ export default function SettingsModal(props: Props) {
                   <div style={{ ...hintStyle, marginBottom: 8 }}>
                     已识别 {keys.length} 个 Key · 该 Agent 只使用自己的 Key，不会与其他 Agent 混用
                   </div>
+                  {keys.length === 1 && (
+                    <div style={{ fontSize: 11, color: "#ffb95a", lineHeight: 1.5, marginBottom: 8, padding: "6px 10px", background: "rgba(255,170,60,0.1)", border: "1px solid rgba(255,170,60,0.3)", borderRadius: 4 }}>
+                      ⚠️ 该 Agent 只有 1 个 Key，频繁出现“等待/交接”是必然现象。建议每个长期工作的 Worker 至少配置 2 个同供应商 Key。
+                    </div>
+                  )}
                   {warning && (
                     <div style={{ fontSize: 11, color: warning.startsWith("ℹ️") ? "#8fbfe8" : "#ffb95a", lineHeight: 1.5, marginBottom: 8 }}>{warning}</div>
                   )}

@@ -1,54 +1,39 @@
 use crate::search::{decode_basic_entities, extract_attr, normalize_ddg_link, strip_html_tags};
 
-#[tauri::command]
-pub async fn web_search(query: String, limit: Option<usize>) -> Result<String, String> {
-    let q = query.trim().to_string();
-    if q.is_empty() {
-        return Err("搜索关键词不能为空".into());
+const DDG_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+
+// DDG 反爬页特征；命中即视为失败，不再当"成功但无结果"放过。
+fn is_blocked_page(html: &str) -> bool {
+    let lower = html.to_lowercase();
+    ["anomaly", "challenge-form", "captcha", "unusual traffic", "detected unusual"]
+        .iter()
+        .any(|k| lower.contains(k))
+}
+
+async fn fetch_html(client: &reqwest::Client, url: &str) -> Result<String, String> {
+    let resp = client
+        .get(url)
+        .header("User-Agent", DDG_UA)
+        .header("Accept", "text/html,application/xhtml+xml")
+        .header("Accept-Language", "en-US,en;q=0.9")
+        .send()
+        .await
+        .map_err(|e| format!("请求失败: {}", e))?;
+    let status = resp.status();
+    // 202 是 DDG challenge 的典型状态，is_success() 会误判
+    if !status.is_success() || status.as_u16() == 202 {
+        return Err(format!("HTTP {}", status));
     }
-    let max_items = limit.unwrap_or(5).clamp(1, 8);
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .build()
-        .map_err(|e| format!("创建 HTTP Client 失败: {}", e))?;
-
-    let endpoints = vec![
-        format!("https://html.duckduckgo.com/html/?q={}", urlencoding::encode(&q)),
-        format!("https://duckduckgo.com/html/?q={}", urlencoding::encode(&q)),
-        format!("https://lite.duckduckgo.com/lite/?q={}", urlencoding::encode(&q)),
-    ];
-
-    let mut last_err = String::new();
-    let mut html = String::new();
-    let mut fetched = false;
-    for url in endpoints {
-        let resp = client
-            .get(&url)
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36")
-            .header("Accept", "text/html,application/xhtml+xml")
-            .send()
-            .await;
-        match resp {
-            Ok(r) => {
-                if !r.status().is_success() {
-                    last_err = format!("搜索请求失败: HTTP {}", r.status());
-                    continue;
-                }
-                match r.text().await {
-                    Ok(t) => { html = t; fetched = true; break; }
-                    Err(e) => { last_err = format!("读取搜索结果失败: {}", e); continue; }
-                }
-            }
-            Err(e) => { last_err = format!("联网搜索失败: {}", e); continue; }
-        }
+    let html = resp.text().await.map_err(|e| format!("读取响应失败: {}", e))?;
+    if is_blocked_page(&html) {
+        return Err("触发反爬验证（captcha/anomaly）".into());
     }
+    Ok(html)
+}
 
-    if !fetched {
-        return Err(if last_err.is_empty() { "联网搜索失败：未知错误".into() } else { last_err });
-    }
-
-    let mut results: Vec<String> = Vec::new();
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+fn parse_ddg(html: &str, max_items: usize) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut pos = 0usize;
     while let Some(rel) = html[pos..].find("result__a") {
         let marker = pos + rel;
@@ -56,14 +41,12 @@ pub async fn web_search(query: String, limit: Option<usize>) -> Result<String, S
         let Some(tag_end_rel) = html[tag_start..].find('>') else { pos = marker + 9; continue; };
         let tag_end = tag_start + tag_end_rel;
         let tag = &html[tag_start..=tag_end];
-
         let href_raw = extract_attr(tag, "href").unwrap_or_default();
         let text_start = tag_end + 1;
         let Some(text_end_rel) = html[text_start..].find("</a>") else { pos = text_start; continue; };
         let title_raw = &html[text_start..text_start + text_end_rel];
         let title = decode_basic_entities(&strip_html_tags(title_raw)).trim().to_string();
         let link = normalize_ddg_link(&href_raw);
-
         if !title.is_empty() && (link.starts_with("http://") || link.starts_with("https://")) && !seen.contains(&link) {
             let snippet_window_start = text_start + text_end_rel;
             let snippet_window_end = (snippet_window_start + 1200).min(html.len());
@@ -76,7 +59,6 @@ pub async fn web_search(query: String, limit: Option<usize>) -> Result<String, S
                     decode_basic_entities(&strip_html_tags(&html[sstart..send])).trim().to_string()
                 } else { String::new() }
             } else { String::new() };
-
             seen.insert(link.clone());
             if snippet.is_empty() {
                 results.push(format!("{}. {}\n{}", results.len() + 1, title, link));
@@ -87,7 +69,6 @@ pub async fn web_search(query: String, limit: Option<usize>) -> Result<String, S
         }
         pos = text_start + text_end_rel + 4;
     }
-
     if results.is_empty() {
         let mut p = 0usize;
         while let Some(a_rel) = html[p..].find("<a") {
@@ -115,9 +96,93 @@ pub async fn web_search(query: String, limit: Option<usize>) -> Result<String, S
             p = text_start + text_end_rel + 4;
         }
     }
+    results
+}
 
-    if results.is_empty() {
-        return Ok(format!("未解析到可用搜索结果（query={}）。建议改用更具体关键词，或在沙盒内用 curl/wget 直接访问目标页面。", q));
+// 真实降级端点：需要环境变量 BRAVE_SEARCH_API_KEY（免费额度可用）。
+async fn brave_search(client: &reqwest::Client, q: &str, limit: usize) -> Result<Vec<String>, String> {
+    let key = std::env::var("BRAVE_SEARCH_API_KEY")
+        .map_err(|_| "BRAVE_SEARCH_API_KEY 未配置".to_string())?;
+    let url = format!(
+        "https://api.search.brave.com/res/v1/web/search?q={}&count={}",
+        urlencoding::encode(q),
+        limit
+    );
+    let resp = client
+        .get(&url)
+        .header("Accept", "application/json")
+        .header("X-Subscription-Token", key)
+        .send()
+        .await
+        .map_err(|e| format!("Brave 请求失败: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Brave HTTP {}", resp.status()));
     }
-    Ok(format!("搜索关键词: {}\n\n{}", q, results.join("\n\n")))
+    let body = resp.text().await.map_err(|e| format!("Brave 读取失败: {}", e))?;
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("Brave JSON 解析失败: {}", e))?;
+    let arr = v
+        .get("web")
+        .and_then(|w| w.get("results"))
+        .and_then(|r| r.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for item in arr.iter().take(limit) {
+        let title = item.get("title").and_then(|x| x.as_str()).unwrap_or("").trim();
+        let url = item.get("url").and_then(|x| x.as_str()).unwrap_or("").trim();
+        let desc = item.get("description").and_then(|x| x.as_str()).unwrap_or("").trim();
+        if title.is_empty() || url.is_empty() { continue; }
+        let cleaned = decode_basic_entities(&strip_html_tags(desc)).trim().to_string();
+        if cleaned.is_empty() {
+            out.push(format!("{}. {}\n{}", out.len() + 1, title, url));
+        } else {
+            out.push(format!("{}. {}\n{}\n{}", out.len() + 1, title, url, cleaned));
+        }
+    }
+    if out.is_empty() { Err("Brave 无结果".into()) } else { Ok(out) }
+}
+
+#[tauri::command]
+pub async fn web_search(query: String, limit: Option<usize>) -> Result<String, String> {
+    let q = query.trim().to_string();
+    if q.is_empty() {
+        return Err("搜索关键词不能为空".into());
+    }
+    let max_items = limit.unwrap_or(5).clamp(1, 8);
+    // 不再 no_proxy：遵循系统代理，避免受限网络下直连超时
+    let client = reqwest::Client::builder()
+        .build()
+        .map_err(|e| format!("创建 HTTP Client 失败: {}", e))?;
+
+    let endpoints = vec![
+        format!("https://html.duckduckgo.com/html/?q={}", urlencoding::encode(&q)),
+        format!("https://duckduckgo.com/html/?q={}", urlencoding::encode(&q)),
+        format!("https://lite.duckduckgo.com/lite/?q={}", urlencoding::encode(&q)),
+    ];
+
+    let mut ddg_errs: Vec<String> = Vec::new();
+    for url in endpoints {
+        match fetch_html(&client, &url).await {
+            Ok(html) => {
+                let results = parse_ddg(&html, max_items);
+                if !results.is_empty() {
+                    return Ok(format!("搜索关键词: {}\n\n{}", q, results.join("\n\n")));
+                }
+                ddg_errs.push(format!("{}: 未解析到结果", url));
+            }
+            Err(e) => ddg_errs.push(format!("{}: {}", url, e)),
+        }
+    }
+
+    if std::env::var("BRAVE_SEARCH_API_KEY").is_ok() {
+        match brave_search(&client, &q, max_items).await {
+            Ok(results) => return Ok(format!("搜索关键词: {}（Brave 降级）\n\n{}", q, results.join("\n\n"))),
+            Err(e) => ddg_errs.push(format!("Brave: {}", e)),
+        }
+    }
+
+    Err(format!(
+        "联网搜索失败：DDG 全部端点均失败（反爬/网络/改版）。详情：{}\n建议：配置 BRAVE_SEARCH_API_KEY 启用官方 API 降级；或在沙盒内用 curl/wget 直接访问目标页；或手动搜索。",
+        ddg_errs.join(" | ")
+    ))
 }

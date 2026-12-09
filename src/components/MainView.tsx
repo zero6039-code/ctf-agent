@@ -17,6 +17,7 @@ export default function MainView(props: any) {
     renameSessionById, requestDeleteSession, agentMenu, setAgentMenu, requestDeleteAgent,
     dialog, setDialog, setSessions, setAgents, persistConfig, confirmDeleteSession,
     isSettingsOpen, setExecMode, setDockerNetwork, setWorkspaceMount, handleSaveConfig,
+    allowUnsandboxed, setAllowUnsandboxed,
     backupKeys, setBackupKeys,
     appWindow, isMaximized, setIsMaximized
   } = props;
@@ -174,8 +175,8 @@ export default function MainView(props: any) {
               activeAgentName={agents.find((a: any) => a.id === activeTab)?.name || activeTab} copiedKey={copiedKey} openReasonKeys={openReasonKeys}
               copyText={copyText} toggleReason={toggleReason} deleteMessage={deleteMessage}
               saveAndResend={handleSendPrefill} approvePendingDelete={approvePendingDelete}
-              rejectPendingDelete={rejectPendingDelete} approvePendingInstall={approvePendingInstall} rejectPendingInstall={rejectPendingInstall} manualSaveClue={manualSaveClue} sandboxBusy={sandboxBusy} isCurrentLoading={isCurrentLoading}
-              displayName={displayName} reasonKey={reasonKey} isAgentLoading={isCurrentLoading}
+              rejectPendingDelete={rejectPendingDelete} approvePendingInstall={approvePendingInstall} rejectPendingInstall={rejectPendingInstall} manualSaveClue={manualSaveClue} sandboxBusy={sandboxBusy}
+              displayName={displayName} reasonKey={reasonKey}
             />
           )}
 
@@ -196,7 +197,6 @@ export default function MainView(props: any) {
                 <button style={{ background: inputText.trim() && activeTab !== "group_chat" && !sandboxBusy ? "#4d6bfe" : "transparent", color: inputText.trim() && activeTab !== "group_chat" && !sandboxBusy ? "#fff" : "#5a5a64", border: "none", borderRadius: "50%", width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center", cursor: inputText.trim() && activeTab !== "group_chat" && !sandboxBusy ? "pointer" : "not-allowed", transition: "all 0.2s", flexShrink: 0 }} onClick={() => void handleSend()} disabled={activeTab === "group_chat" || sandboxBusy || !inputText.trim()}><IconSend /></button>
               )}
             </div>
-            <div style={{ marginTop: 8, fontSize: 11, color: "#4a4a52", textAlign: "center" }}>Enter 发送，Shift + Enter 换行</div>
           </div>
         </div>
       </div>
@@ -216,7 +216,7 @@ export default function MainView(props: any) {
       )}
 
       <DialogBox dialog={dialog} setDialog={setDialog} sessions={sessions} setSessions={setSessions} agents={agents} setAgents={setAgents} activeSessionId={activeSessionId} workspaceMount={workspaceMount} execMode={execMode} dockerNetwork={dockerNetwork} persistConfig={persistConfig} confirmDeleteSession={confirmDeleteSession} />
-      <SettingsModal isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} agents={agents} setAgents={setAgents} execMode={execMode} setExecMode={setExecMode} dockerNetwork={dockerNetwork} setDockerNetwork={setDockerNetwork} workspaceMount={workspaceMount} setWorkspaceMount={setWorkspaceMount} backupKeys={backupKeys} setBackupKeys={setBackupKeys} handleSaveConfig={handleSaveConfig} />
+      <SettingsModal isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} agents={agents} setAgents={setAgents} execMode={execMode} setExecMode={setExecMode} dockerNetwork={dockerNetwork} setDockerNetwork={setDockerNetwork} workspaceMount={workspaceMount} setWorkspaceMount={setWorkspaceMount} backupKeys={backupKeys} setBackupKeys={setBackupKeys} allowUnsandboxed={allowUnsandboxed} setAllowUnsandboxed={setAllowUnsandboxed} handleSaveConfig={handleSaveConfig} />
     </div>
   );
 }

@@ -13,10 +13,11 @@ type ConfigProps = {
   execMode: ExecMode; setExecMode: (v: ExecMode) => void;
   dockerNetwork: DockerNetwork; setDockerNetwork: (v: DockerNetwork) => void;
   backupKeys: string[]; setBackupKeys: React.Dispatch<React.SetStateAction<string[]>>;
+  allowUnsandboxed: boolean; setAllowUnsandboxed: React.Dispatch<React.SetStateAction<boolean>>;
 };
 
 export function useAppConfig(props: ConfigProps) {
-  const { agents, setAgents, sessions, setSessions, activeSessionId, setActiveSessionId, workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork, backupKeys, setBackupKeys } = props;
+  const { agents, setAgents, sessions, setSessions, activeSessionId, setActiveSessionId, workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork, backupKeys, setBackupKeys, allowUnsandboxed, setAllowUnsandboxed } = props;
 
   useEffect(() => {
     (async () => {
@@ -101,8 +102,13 @@ export function useAppConfig(props: ConfigProps) {
           }
           const wm = parsed?.workspaceMount;
           if (wm && typeof wm === "object") setWorkspaceMount({ enabled: !!wm.enabled, hostPath: typeof wm.hostPath === "string" ? wm.hostPath : "" });
+          // 旧配置迁移：没有显式知情同意时，历史 wsl/windows 一律回落到 docker。
+          const ack = parsed?.allowUnsandboxed === true;
+          setAllowUnsandboxed(ack);
           const em = parsed?.execMode;
-          if (em === "docker" || em === "wsl" || em === "windows") setExecMode(em);
+          if (em === "docker") setExecMode("docker");
+          else if ((em === "wsl" || em === "windows") && ack) setExecMode(em);
+          else if (em === "wsl" || em === "windows") setExecMode("docker");
           const dn = parsed?.dockerNetwork;
           if (dn === "bridge" || dn === "host") setDockerNetwork(dn);
           if (Array.isArray(parsed?.backupKeys)) setBackupKeys(parsed.backupKeys.map((k: any) => String(k || "")).filter((k: string) => k.trim()));
@@ -119,8 +125,8 @@ export function useAppConfig(props: ConfigProps) {
     })();
   }, []);
 
-  const persistConfig = async (nextAgents = agents, nextSessions = sessions, nextActive = activeSessionId, nextMount = workspaceMount, nextExecMode = execMode, nextDockerNetwork = dockerNetwork, nextBackupKeys = backupKeys) => {
-    const payload = JSON.stringify({ agents: nextAgents, sessions: nextSessions, activeSessionId: nextActive, workspaceMount: nextMount, execMode: nextExecMode, dockerNetwork: nextDockerNetwork, backupKeys: nextBackupKeys });
+  const persistConfig = async (nextAgents = agents, nextSessions = sessions, nextActive = activeSessionId, nextMount = workspaceMount, nextExecMode = execMode, nextDockerNetwork = dockerNetwork, nextBackupKeys = backupKeys, nextAllowUnsandboxed = allowUnsandboxed) => {
+    const payload = JSON.stringify({ agents: nextAgents, sessions: nextSessions, activeSessionId: nextActive, workspaceMount: nextMount, execMode: nextExecMode, dockerNetwork: nextDockerNetwork, backupKeys: nextBackupKeys, allowUnsandboxed: nextAllowUnsandboxed });
     if ((window as any).__TAURI_INTERNALS__) {
       await invoke("save_app_config", { content: payload });
       // 不再在 localStorage 里保留第二份明文 API Key。

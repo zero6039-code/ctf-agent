@@ -1,7 +1,7 @@
 export function useUserActions(props: any) {
   const {
     inputText, setInputText, loadingAgents, sandboxBusy, activeTab, activeSession, agents,
-    upsertClue, postGroup, requestOrRunCommand, appendMessage, setSessions, updateSessionSummary,
+    upsertClue, postGroup, requestOrRunCommand, appendMessage, setSessions, compactSummary,
     startAgentRun, cancelledAgentsRef, setLoadingAgents, retryCountsRef
   } = props;
 
@@ -57,8 +57,8 @@ export function useUserActions(props: any) {
       setInputText("");
       const sid = activeSession.id;
       const chats = activeSession.chats[activeTab] || [];
-      const text = chats.filter((m: any)=>m.kind!=="tool" && (m.content||"").trim()).slice(-20).map((m: any)=>`${m.role}:${(m.content||"").slice(0,120)}`).join(" | ");
-      updateSessionSummary(sid, activeTab, `手动压缩: ${text}`);
+      const text = chats.filter((m: any)=>m.kind!=="tool" && (m.content||"").trim()).slice(-20).map((m: any)=>`${m.role}:${(m.content||"").slice(0,120)}`).join("\n");
+      void compactSummary?.(sid, activeTab, `[手动压缩]\n${text}`);
       setSessions((prev: any) => prev.map((s: any) => {
         if (s.id !== sid) return s;
         const c = { ...(s.chats||{}) };
@@ -66,7 +66,7 @@ export function useUserActions(props: any) {
         c[activeTab] = arr.slice(-8);
         return { ...s, chats: c };
       }));
-      appendMessage(sid, activeTab, { role: "assistant", kind: "chat", content: "✅ 已压缩当前会话上下文（保留摘要 + 最近8条消息）。" });
+      appendMessage(sid, activeTab, { role: "assistant", kind: "chat", content: "✅ 已裁剪最近消息，语义摘要正在后台生成（不阻塞对话）。" });
       return;
     }
 

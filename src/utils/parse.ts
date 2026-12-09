@@ -38,3 +38,26 @@ export function parseAction(text: string): any | null {
   }
   return null;
 }
+
+/**
+ * 原生 tool_calls -> 兼容旧 action 对象。
+ * 只取第一个有效工具调用（A 阶段仍单动作串行执行）。
+ */
+export function parseToolCalls(toolCalls: any): any | null {
+  if (!Array.isArray(toolCalls)) return null;
+  for (const tc of toolCalls) {
+    const name = String(tc?.function?.name || "").trim();
+    if (!name) continue;
+    let args: any = {};
+    const raw = tc?.function?.arguments;
+    if (typeof raw === "string") {
+      const s = raw.trim();
+      if (s) { try { args = JSON.parse(s); } catch { continue; } }
+    } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      args = raw;
+    }
+    if (!args || typeof args !== "object" || Array.isArray(args)) continue;
+    return { ...args, action: name };
+  }
+  return null;
+}

@@ -1,0 +1,144 @@
+// 与 prompts.ts / useAgentRunner.ts 的动作协议一一对应。
+// strict:true 要求所有字段出现在 required 中，因此未使用字段由模型输出空字符串 / 空数组。
+
+export const LEADER_ACTION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    thought: { type: "string", description: "2-6 行中文判断，给用户看" },
+    action: {
+      type: "string",
+      enum: ["delegate", "plan", "task_update", "web_search", "summary", "message", "request_install"],
+    },
+    to: { type: "string", description: "delegate 目标 worker id；否则空字符串" },
+    task: { type: "string", description: "一句话任务摘要（给人看）；delegate 的结构化内容放 task_goal/task_commands/done_when" },
+    task_goal: { type: "string", description: "delegate 的一步目标（8-400 字）；非 delegate 填空字符串" },
+    task_commands: { type: "array", items: { type: "string" }, description: "delegate 的具体 shell/python3 命令，1-6 条；非 delegate 用 []" },
+    done_when: { type: "string", description: "delegate 的可验收完成条件（8-300 字）；非 delegate 填空字符串" },
+    query: { type: "string" },
+    content: { type: "string" },
+    tasks: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          title: { type: "string" },
+          assignee: { type: "string" },
+          notes: { type: "string" },
+          commands: { type: "array", items: { type: "string" }, description: "该任务的具体命令，1-6 条；自动派发需要它" },
+          done_when: { type: "string", description: "该任务的可验收完成条件" },
+        },
+        required: ["title", "assignee", "notes", "commands", "done_when"],
+      },
+    },
+    task_id: { type: "string" },
+    status: { type: "string", enum: ["pending", "in_progress", "blocked", "done", ""] },
+    note: { type: "string" },
+    tool: { type: "string" },
+    reason: { type: "string" },
+    command: { type: "string" },
+  },
+  required: [
+    "thought", "action", "to", "task", "task_goal", "task_commands", "done_when",
+    "query", "content", "tasks", "task_id", "status", "note", "tool", "reason", "command",
+  ],
+};
+
+export const WORKER_ACTION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    thought: { type: "string", description: "2-5 行中文思考" },
+    action: {
+      type: "string",
+      enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task"],
+    },
+    command: { type: "string" },
+    title: { type: "string" },
+    detail: { type: "string" },
+    content: { type: "string" },
+    outcome: { type: "string", enum: ["success", "failed", "blocked", ""] },
+    evidence: { type: "string" },
+    next: { type: "string" },
+    query: { type: "string" },
+    tool: { type: "string" },
+    reason: { type: "string" },
+    task_id: { type: "string" },
+  },
+  required: [
+    "thought", "action", "command", "title", "detail", "content",
+    "outcome", "evidence", "next", "query", "tool", "reason", "task_id",
+  ],
+};
+
+// ---- 原生 tool calling 定义（OpenAI function calling 格式） ----
+// 与 prompts.ts 的“工具名 = action”约定一致；旧 JSON schema 保留作降级兜底。
+export type AgentToolDef = {
+  type: "function";
+  function: { name: string; description: string; parameters: Record<string, any> };
+};
+
+const fnTool = (
+  name: string,
+  description: string,
+  properties: Record<string, any>,
+  required: string[],
+): AgentToolDef => ({
+  type: "function",
+  function: { name, description, parameters: { type: "object", additionalProperties: false, properties, required } },
+});
+
+const S = (description = "") => ({ type: "string", description });
+const SS = (description = "") => ({ type: "array", items: { type: "string" }, description });
+
+export const LEADER_TOOLS: AgentToolDef[] = [
+  fnTool("delegate", "派一步可验收任务给 Worker。", {
+    to: S("Worker id 或名称；不确定用 any"),
+    task: S("一句话任务摘要"),
+    task_goal: S("这一步要达成的目标（8-400字）"),
+    task_commands: SS("1-6 条具体可执行命令"),
+    done_when: S("可验证的完成条件（8-300字）"),
+  }, ["to", "task", "task_goal", "task_commands", "done_when"]),
+  fnTool("plan", "制定任务清单并写入任务板。", {
+    tasks: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          title: S(), assignee: S("Worker id/名称，或 any"), notes: S(),
+          commands: SS(), done_when: S(),
+        },
+        required: ["title", "assignee", "notes", "commands", "done_when"],
+      },
+    },
+  }, ["tasks"]),
+  fnTool("task_update", "更新任务板上的任务状态。", {
+    task_id: S(),
+    status: { type: "string", enum: ["pending", "in_progress", "blocked", "done"] },
+    note: S(),
+  }, ["task_id", "status", "note"]),
+  fnTool("web_search", "联网查公开资料/文档；禁止直接搜靶机 flag。", { query: S() }, ["query"]),
+  fnTool("summary", "向用户输出最终或阶段性中文结论。", { content: S("自然中文结论") }, ["content"]),
+  fnTool("message", "普通说明或群聊沟通。", { content: S() }, ["content"]),
+  fnTool("request_install", "申请安装缺失工具；系统会向用户弹确认。", {
+    tool: S(), reason: S(), command: S(),
+  }, ["tool", "reason", "command"]),
+];
+
+export const WORKER_TOOLS: AgentToolDef[] = [
+  fnTool("run_shell", "在沙盒里执行一条命令，自带超时，禁止交互式阻塞。", { command: S() }, ["command"]),
+  fnTool("clue", "把已确认的事实写入共享情报池。", { title: S(), detail: S("命令 + 关键输出") }, ["title", "detail"]),
+  fnTool("report", "向指挥官汇报结果；只有拿到证据才用 success。", {
+    outcome: { type: "string", enum: ["success", "failed", "blocked"] },
+    content: S(), evidence: S(), next: S(),
+  }, ["outcome", "content", "evidence", "next"]),
+  fnTool("request_web", "请求指挥官联网搜索。", { query: S() }, ["query"]),
+  fnTool("request_install", "申请安装缺失工具。", {
+    tool: S(), reason: S(), command: S(),
+  }, ["tool", "reason", "command"]),
+  fnTool("message", "群聊沟通或求助；不能代替执行/汇报。", { content: S() }, ["content"]),
+  fnTool("claim_task", "领取任务板上已有的任务；收到派单时不要使用。", { task_id: S() }, ["task_id"]),
+];
+

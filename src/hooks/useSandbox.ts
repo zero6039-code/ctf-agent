@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { buildFailureHint, needsDeleteConfirmation } from "../utils/command";
 
 export function useSandbox(props: any) {
-  const { activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, setSandboxBusyFor, isSandboxBusy, setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent, startAgentRun, upsertAttempt } = props;
+  const { activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, allowUnsandboxedRef, setSandboxBusyFor, isSandboxBusy, setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent, startAgentRun, upsertAttempt } = props;
 
   const runSandboxCommand = async (agentId: string, command: string, allowDelete = false, sessionIdOverride?: string) => {
     const sessionId = sessionIdOverride || activeSession?.id || activeSessionIdRef.current; if (!sessionId) return;
@@ -14,6 +14,7 @@ export function useSandbox(props: any) {
         agentId, sessionId, command, timeoutSecs: 120,
         workspaceHostPath: workspaceMountRef.current.enabled && workspaceMountRef.current.hostPath.trim() ? workspaceMountRef.current.hostPath.trim() : null,
         allowDelete, execMode: execModeRef.current, dockerNetwork: dockerNetworkRef.current,
+        unsandboxedAck: allowUnsandboxedRef?.current === true,
       });
     } catch (error) {
       setSandboxBusyFor(sessionId, agentId, false);

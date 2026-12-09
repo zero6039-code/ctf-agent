@@ -1,8 +1,25 @@
 use tauri::{AppHandle, Emitter};
 
 use crate::ai::ratelimit::rate_limit_payload;
-use crate::ai::streaming::stream_chat_completion;
-use crate::models::{ApiRequest, ApiUsage, Message, StreamOptions};
+use crate::ai::streaming::{emit_full_completion, stream_chat_completion};
+use crate::models::{ApiFullResponse, ApiRequest, ApiUsage, Message, StreamOptions, SummarizeResult};
+
+fn is_groq(base_url: &str) -> bool {
+    base_url.to_ascii_lowercase().contains("api.groq.com")
+}
+
+fn supports_strict(base_url: &str) -> bool {
+    let u = base_url.to_ascii_lowercase();
+    u.contains("api.groq.com") || u.contains("api.openai.com")
+}
+
+#[derive(Clone, Copy)]
+struct Strategy {
+    stream: bool,
+    with_format: bool,
+    with_usage: bool,
+    with_tools: bool,
+}
 
 #[tauri::command]
 pub async fn call_ai_agent(
@@ -13,6 +30,9 @@ pub async fn call_ai_agent(
     base_url: String,
     model: String,
     messages: Vec<Message>,
+    json_schema: Option<serde_json::Value>,
+    tools: Option<serde_json::Value>,
+    tool_choice: Option<serde_json::Value>,
 ) -> Result<Option<ApiUsage>, String> {
     if api_key.trim().is_empty() {
         return Err("请先在左下角设置中填入 API Key".into());
@@ -26,49 +46,198 @@ pub async fn call_ai_agent(
     let clean_base = base_url.trim_end_matches('/');
     let url = format!("{}/chat/completions", clean_base);
 
-    let make_body = |with_usage: bool| ApiRequest {
-        model: model.clone(),
-        messages: messages.clone(),
-        temperature: 0.6,
-        max_tokens: 4096,
-        stream: true,
-        stream_options: if with_usage {
-            Some(StreamOptions { include_usage: true })
-        } else {
-            None
-        },
-    };
+    let response_format = json_schema.map(|schema| {
+        serde_json::json!({
+            "type": "json_schema",
+            "json_schema": {
+                "name": "agent_action",
+                "strict": supports_strict(&base_url),
+                "schema": schema
+            }
+        })
+    });
 
-    let send = |with_usage: bool| {
-        client
+    let has_tools = tools.as_ref().map(|v| !v.is_null()).unwrap_or(false);
+    let mut strategies: Vec<Strategy> = Vec::new();
+    // 首选原生 tool calling；失败后逐级降级到 json_schema / 纯文本 JSON。
+    if has_tools {
+        strategies.push(Strategy { stream: true, with_format: false, with_usage: true, with_tools: true });
+        strategies.push(Strategy { stream: true, with_format: false, with_usage: false, with_tools: true });
+        strategies.push(Strategy { stream: false, with_format: false, with_usage: false, with_tools: true });
+    }
+    if response_format.is_some() {
+        if is_groq(&base_url) {
+            // Groq 官方：Structured Outputs 不支持 streaming，必须非流式。
+            strategies.push(Strategy { stream: false, with_format: true, with_usage: false, with_tools: false });
+        } else {
+            strategies.push(Strategy { stream: true, with_format: true, with_usage: true, with_tools: false });
+            strategies.push(Strategy { stream: true, with_format: true, with_usage: false, with_tools: false });
+        }
+    }
+    // 旧协议与最终兜底：流式，不带 response_format / tools。
+    strategies.push(Strategy { stream: true, with_format: false, with_usage: true, with_tools: false });
+    strategies.push(Strategy { stream: true, with_format: false, with_usage: false, with_tools: false });
+
+    let mut last_error = String::new();
+    let mut success: Option<(reqwest::Response, Strategy)> = None;
+
+    for strategy in strategies {
+        let body = ApiRequest {
+            model: model.clone(),
+            messages: messages.clone(),
+            temperature: 0.6,
+            max_tokens: 4096,
+            stream: strategy.stream,
+            stream_options: if strategy.stream && strategy.with_usage {
+                Some(StreamOptions { include_usage: true })
+            } else {
+                None
+            },
+            response_format: if strategy.with_format {
+                response_format.clone()
+            } else {
+                None
+            },
+            tools: if strategy.with_tools { tools.clone() } else { None },
+            tool_choice: if strategy.with_tools { tool_choice.clone() } else { None },
+        };
+
+        let attempt = client
             .post(&url)
             .header("Authorization", format!("Bearer {}", api_key))
             .header("Content-Type", "application/json")
-            .json(&make_body(with_usage))
+            .json(&body)
             .send()
-    };
+            .await;
 
-    let mut res = send(true).await.map_err(|e| format!("网络请求失败: {}", e))?;
-
-    if matches!(res.status().as_u16(), 400 | 422) {
-        let first_error = res.text().await.unwrap_or_default();
-        res = match send(false).await {
-            Ok(retry) => retry,
-            Err(e) => return Err(format!("网络请求失败: {}（首次 400：{}）", e, first_error)),
-        };
+        match attempt {
+            Ok(res) => {
+                let status = res.status();
+                if status.is_success() {
+                    success = Some((res, strategy));
+                    break;
+                }
+                let body_text = res.text().await.unwrap_or_default();
+                last_error = format!("API 返回错误: {}", body_text);
+                if matches!(status.as_u16(), 400 | 422) {
+                    // 供应商不支持 response_format / stream_options，降级重试。
+                    continue;
+                }
+                return Err(last_error);
+            }
+            Err(e) => return Err(format!("网络请求失败: {}", e)),
+        }
     }
+
+    let (res, used) = success.ok_or_else(|| {
+        if last_error.is_empty() {
+            "API 请求失败：未知错误".to_string()
+        } else {
+            last_error
+        }
+    })?;
 
     let _ = app.emit(
         "rate_limit",
         rate_limit_payload(&res, &agent_id, &session_id, &api_key),
     );
 
-    if !res.status().is_success() {
-        let error_text = res.text().await.unwrap_or_default();
-        return Err(format!("API 返回错误: {}", error_text));
+    if used.stream {
+        return Ok(stream_chat_completion(&app, &agent_id, &session_id, res).await);
     }
 
-    let observed_usage =
-        stream_chat_completion(&app, &agent_id, &session_id, res).await;
-    Ok(observed_usage)
+    // 非流式：解析完整响应，作为单个 chunk 交给前端，再发 done。
+    let full = res
+        .json::<ApiFullResponse>()
+        .await
+        .map_err(|e| format!("解析 API 响应失败: {}", e))?;
+
+    let (content, reasoning, tool_calls) = full
+        .choices
+        .first()
+        .map(|c| {
+            (
+                c.message.content.clone().unwrap_or_default(),
+                c.message.reasoning_content.clone().unwrap_or_default(),
+                c.message.tool_calls.clone(),
+            )
+        })
+        .unwrap_or_default();
+
+    emit_full_completion(&app, &agent_id, &session_id, &content, &reasoning, tool_calls.as_deref());
+
+    let usage = full
+        .usage
+        .clone()
+        .or_else(|| full.x_groq.as_ref().and_then(|g| g.usage.clone()));
+    Ok(usage.filter(|u| u.total_tokens > 0))
+}
+
+/// 摘要压缩专用：单次非流式请求，返回文本 + usage。
+/// 不复用 call_ai_agent：避免 emit stream_chunk 触发前端完成回调、污染消息流。
+#[tauri::command]
+pub async fn summarize_text(
+    app: AppHandle,
+    agent_id: String,
+    session_id: String,
+    api_key: String,
+    base_url: String,
+    model: String,
+    messages: Vec<Message>,
+    max_tokens: Option<u32>,
+) -> Result<SummarizeResult, String> {
+    if api_key.trim().is_empty() {
+        return Err("请先在左下角设置中填入 API Key".into());
+    }
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("创建 HTTP Client 失败: {}", e))?;
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    let body = ApiRequest {
+        model,
+        messages,
+        temperature: 0.2,
+        max_tokens: max_tokens.unwrap_or(512).clamp(64, 2048),
+        stream: false,
+        stream_options: None,
+        response_format: None,
+        tools: None,
+        tool_choice: None,
+    };
+    let res = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {}", api_key))
+        .header("Content-Type", "application/json")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("网络请求失败: {}", e))?;
+    let status = res.status();
+    if !status.is_success() {
+        let body_text = res.text().await.unwrap_or_default();
+        return Err(format!("API 返回错误: {}", body_text));
+    }
+    let _ = app.emit(
+        "rate_limit",
+        rate_limit_payload(&res, &agent_id, &session_id, &api_key),
+    );
+    let full = res
+        .json::<ApiFullResponse>()
+        .await
+        .map_err(|e| format!("解析 API 响应失败: {}", e))?;
+    let content = full
+        .choices
+        .first()
+        .map(|c| c.message.content.clone().unwrap_or_default())
+        .unwrap_or_default();
+    let usage = full
+        .usage
+        .clone()
+        .or_else(|| full.x_groq.as_ref().and_then(|g| g.usage.clone()));
+    Ok(SummarizeResult {
+        content,
+        usage: usage.filter(|u| u.total_tokens > 0),
+    })
 }

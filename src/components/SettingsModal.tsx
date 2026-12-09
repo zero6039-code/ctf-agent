@@ -31,13 +31,27 @@ type Props = {
   setWorkspaceMount: React.Dispatch<React.SetStateAction<WorkspaceMount>>;
   backupKeys: string[];
   setBackupKeys: React.Dispatch<React.SetStateAction<string[]>>;
+  allowUnsandboxed: boolean;
+  setAllowUnsandboxed: React.Dispatch<React.SetStateAction<boolean>>;
   handleSaveConfig: () => Promise<void>;
 };
 
 export default function SettingsModal(props: Props) {
-  const { isSettingsOpen, setIsSettingsOpen, agents, setAgents, execMode, setExecMode, dockerNetwork, setDockerNetwork, workspaceMount, setWorkspaceMount, backupKeys, setBackupKeys, handleSaveConfig } = props;
+  const { isSettingsOpen, setIsSettingsOpen, agents, setAgents, execMode, setExecMode, dockerNetwork, setDockerNetwork, workspaceMount, setWorkspaceMount, backupKeys, setBackupKeys, allowUnsandboxed, setAllowUnsandboxed, handleSaveConfig } = props;
   const [customModelIds, setCustomModelIds] = useState<Record<string, boolean>>({});
   if (!isSettingsOpen) return null;
+
+  const handleExecModeChange = (next: ExecMode) => {
+    if (next === "docker") { setExecMode(next); return; }
+    if (!allowUnsandboxed) {
+      const ok = window.confirm(
+        "警告：wsl / windows 模式不是沙箱。\n\n命令会以你的用户权限直接在真实宿主机执行：\n- WSL 默认可读写 /mnt/c（Windows 用户目录）\n- 可通过 interop 调用 powershell.exe / cmd.exe\n- LLM 幻觉或被提示注入时可能误删/外泄文件\n\n仍要启用吗？"
+      );
+      if (!ok) return;
+      setAllowUnsandboxed(true);
+    }
+    setExecMode(next);
+  };
 
   const updateAgentField = (id: string, field: keyof Agent, value: string) => {
     setAgents(prev => prev.map(a => (a.id === id ? { ...a, [field]: value } : a)));
@@ -91,7 +105,7 @@ export default function SettingsModal(props: Props) {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div>
                 <label style={{ fontSize: 12, color: "#a8a8b3" }}>命令执行模式</label>
-                <select style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginTop: 4 }} value={execMode} onChange={(e) => setExecMode(e.target.value as ExecMode)}>
+                <select style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginTop: 4 }} value={execMode} onChange={(e) => handleExecModeChange(e.target.value as ExecMode)}>
                   <option value="docker">docker（容器沙盒，默认隔离）</option>
                   <option value="wsl">wsl（直接用 WSL Linux 环境）</option>
                   <option value="windows">windows（PowerShell）</option>
@@ -105,9 +119,9 @@ export default function SettingsModal(props: Props) {
                 </select>
               </div>
             </div>
-            <div style={{ fontSize: 12, color: "#9a9aa6", marginTop: 8, lineHeight: 1.6 }}>
-              建议：你的 CTF 工具主要在 WSL，且 HTB VPN 在宿主机 OpenVPN Connect 时，可优先试 <b>wsl</b> 模式；若必须用容器再试 <b>docker + host</b>。<br />
-              注意：Windows 上 Docker Desktop 的网络与宿主机 VPN 路由不一定互通；不同模式的工具可见性也不同。
+            <div style={{ fontSize: 12, color: execMode === "docker" ? "#9a9aa6" : "#ff8a8a", marginTop: 8, lineHeight: 1.6 }}>
+              默认使用 <b>docker</b> 容器隔离。<b>wsl / windows 不是沙箱</b>：命令以你的用户权限直接在宿主机执行，WSL 默认可读写 /mnt/c，并可调用 Windows 程序。<br />
+              仅在明确知悉风险时切换（会二次确认）。Docker Desktop 的网络与宿主机 VPN 路由不一定互通，必要时用 <b>docker + host</b>。
             </div>
           </div>
 

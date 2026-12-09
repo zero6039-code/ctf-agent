@@ -3,7 +3,38 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Message {
     pub role: String,
+    #[serde(default)]
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCall>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ToolCallFunction {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub arguments: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ToolCall {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_tool_type", rename = "type")]
+    pub call_type: String,
+    #[serde(default)]
+    pub function: ToolCallFunction,
+}
+
+fn default_tool_type() -> String { "function".to_string() }
+
+impl Default for ToolCall {
+    fn default() -> Self {
+        Self { id: String::new(), call_type: default_tool_type(), function: ToolCallFunction::default() }
+    }
 }
 
 #[derive(Serialize)]
@@ -15,6 +46,12 @@ pub struct ApiRequest {
     pub stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_options: Option<StreamOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_choice: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -22,15 +59,37 @@ pub struct StreamOptions {
     pub include_usage: bool,
 }
 
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct DeltaToolFunction {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub arguments: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct DeltaToolCall {
+    #[serde(default)]
+    pub index: usize,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default, rename = "type")]
+    pub call_type: Option<String>,
+    #[serde(default)]
+    pub function: DeltaToolFunction,
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct DeltaMessage {
     pub content: Option<String>,
     pub reasoning_content: Option<String>,
+    #[serde(default)]
+    pub tool_calls: Option<Vec<DeltaToolCall>>,
 }
 
 impl Default for DeltaMessage {
     fn default() -> Self {
-        Self { content: None, reasoning_content: None }
+        Self { content: None, reasoning_content: None, tool_calls: None }
     }
 }
 
@@ -38,6 +97,26 @@ impl Default for DeltaMessage {
 pub struct ApiChoice {
     #[serde(default)]
     pub delta: DeltaMessage,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub finish_reason: Option<String>,
+}
+
+// 非流式响应：choices[].message
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct ApiMessage {
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub reasoning_content: Option<String>,
+    #[serde(default)]
+    pub tool_calls: Option<Vec<ToolCall>>,
+}
+
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct ApiFullChoice {
+    #[serde(default)]
+    pub message: ApiMessage,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Default)]
@@ -66,6 +145,16 @@ pub struct ApiResponse {
     pub x_groq: Option<GroqExt>,
 }
 
+#[derive(Deserialize, Debug, Default)]
+pub struct ApiFullResponse {
+    #[serde(default)]
+    pub choices: Vec<ApiFullChoice>,
+    #[serde(default)]
+    pub usage: Option<ApiUsage>,
+    #[serde(default)]
+    pub x_groq: Option<GroqExt>,
+}
+
 #[derive(Clone, Serialize)]
 pub struct RateLimitPayload {
     pub agent_id: String,
@@ -83,6 +172,8 @@ pub struct StreamPayload {
     pub content: String,
     pub reasoning: String,
     pub done: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Vec<ToolCall>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -93,4 +184,10 @@ pub struct ToolLogPayload {
     pub chunk: String,
     pub done: bool,
     pub exit_code: Option<i32>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct SummarizeResult {
+    pub content: String,
+    pub usage: Option<ApiUsage>,
 }

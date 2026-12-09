@@ -8,6 +8,10 @@ export type ApiKeyEntry = {
   cooldownUntil: number;
   tokensThisMinute: number;
   windowStart: number;
+  /** 供应商返回的剩余 TPM（若已知）。 */
+  remainingTokens?: number;
+  /** 供应商剩余额度重置时间（epoch ms，若已知）。 */
+  resetAt?: number;
 };
 
 type Pool = {
@@ -16,6 +20,8 @@ type Pool = {
   entries: ApiKeyEntry[];
   // 上一次实际预留的 token 数，用于 UI 倒计时按相近体积估算
   lastRequestTokens: number;
+  // 从 x-ratelimit-limit-tokens 学到的真实 TPM 上限
+  limitTokens?: number;
 };
 
 const pools: Record<string, Pool> = {};
@@ -39,9 +45,31 @@ export function splitKeys(raw: string): string[] {
     .filter(Boolean);
 }
 
-/** 按 Base URL 动态推导每分钟 token 预算（Groq 免费层保守取 6500）。 */
-export function defaultTpmBudget(baseUrl: string): number {
+/** 每分钟 token 预算：优先用响应头学到的真实上限，否则按 Base URL 估算。 */
+export function defaultTpmBudget(baseUrl: string, agentId?: string): number {
+  if (agentId) {
+    const pool = pools[scopeId(agentId, baseUrl)];
+    if (pool?.limitTokens && pool.limitTokens > 0) return pool.limitTokens;
+  }
   return providerForBaseUrl(baseUrl).tpmBudget;
+}
+
+/** 学习响应头里的真实 TPM 上限与剩余额度，供后续准入判断。 */
+export function learnRateLimit(
+  agentId: string,
+  baseUrl: string,
+  key: string,
+  limitTokens?: number | null,
+  remainingTokens?: number | null,
+  resetMs?: number | null,
+) {
+  const pool = pools[scopeId(agentId, baseUrl)];
+  if (!pool) return;
+  if (typeof limitTokens === "number" && limitTokens > 0) pool.limitTokens = limitTokens;
+  const entry = pool.entries.find((e) => e.key === key);
+  if (!entry) return;
+  if (typeof remainingTokens === "number") entry.remainingTokens = Math.max(0, remainingTokens);
+  if (typeof resetMs === "number") entry.resetAt = Date.now() + Math.max(0, resetMs);
 }
 
 /**
@@ -114,7 +142,7 @@ export function pickKey(
   agentId: string,
   baseUrl: string,
   estimatedTokens: number,
-  tpmBudget = defaultTpmBudget(baseUrl),
+  tpmBudget = defaultTpmBudget(baseUrl, agentId),
 ): { key: string; waitMs: number } | null {
   const pool = pools[scopeId(agentId, baseUrl)];
   if (!pool || pool.entries.length === 0) return null;
@@ -124,15 +152,23 @@ export function pickKey(
     if (now - e.windowStart >= 60000) {
       e.windowStart = now;
       e.tokensThisMinute = 0;
+      e.remainingTokens = undefined;
+      e.resetAt = undefined;
     }
   }
 
   const requestCost = Math.max(0, Math.ceil(estimatedTokens));
-  const budgetFits = requestCost <= tpmBudget;
+  const budget = pool.limitTokens || tpmBudget;
+  const budgetFits = requestCost <= budget;
+  // 供应商给了 remaining/resetAt 时以它为准，否则退回本地 60 秒窗口估算。
+  const providerRemaining = (e: ApiKeyEntry) =>
+    e.remainingTokens != null && (!e.resetAt || e.resetAt > now) ? e.remainingTokens : null;
 
   const fits = (e: ApiKeyEntry) => {
     if (e.cooldownUntil > now) return false;
-    if (budgetFits) return e.tokensThisMinute + requestCost <= tpmBudget;
+    const remaining = providerRemaining(e);
+    if (remaining != null) return remaining >= requestCost;
+    if (budgetFits) return e.tokensThisMinute + requestCost <= budget;
     // 单次请求就超过预算时，只允许用本分钟还没用过的 Key，避免永远等待
     return e.tokensThisMinute === 0;
   };
@@ -144,6 +180,9 @@ export function pickKey(
   if (ready.length > 0) {
     const chosen = ready[0];
     chosen.tokensThisMinute += requestCost;
+    if (chosen.remainingTokens != null) {
+      chosen.remainingTokens = Math.max(0, chosen.remainingTokens - requestCost);
+    }
     pool.lastRequestTokens = requestCost;
     return { key: chosen.key, waitMs: 0 };
   }
@@ -151,8 +190,13 @@ export function pickKey(
   // 计算最早可用的时间：冷却结束 +（如果超预算）60 秒窗口重置，二者必须同时满足
   const availableAt = (e: ApiKeyEntry) => {
     let at = now;
-    const overBudget = !(e.tokensThisMinute === 0 || e.tokensThisMinute + requestCost <= tpmBudget);
-    if (overBudget) at = Math.max(at, e.windowStart + 60000);
+    const remaining = providerRemaining(e);
+    if (remaining != null) {
+      if (remaining < requestCost) at = Math.max(at, e.resetAt || e.windowStart + 60000);
+    } else {
+      const overBudget = !(e.tokensThisMinute === 0 || e.tokensThisMinute + requestCost <= budget);
+      if (overBudget) at = Math.max(at, e.windowStart + 60000);
+    }
     if (e.cooldownUntil > now) at = Math.max(at, e.cooldownUntil);
     return at;
   };
@@ -172,24 +216,34 @@ export function previewKeyWaitMs(
   agentId: string,
   baseUrl: string,
   estimatedTokens: number,
-  tpmBudget = defaultTpmBudget(baseUrl),
+  tpmBudget = defaultTpmBudget(baseUrl, agentId),
 ): number | null {
   const pool = pools[scopeId(agentId, baseUrl)];
   if (!pool || pool.entries.length === 0) return null;
   const now = Date.now();
   const requestCost = Math.max(0, Math.ceil(estimatedTokens));
-  const budgetFits = requestCost <= tpmBudget;
+  const budget = pool.limitTokens || tpmBudget;
+  const budgetFits = requestCost <= budget;
   let soonest = Infinity;
 
   for (const e of pool.entries) {
     if (now - e.windowStart >= 60000) {
       e.windowStart = now;
       e.tokensThisMinute = 0;
+      e.remainingTokens = undefined;
+      e.resetAt = undefined;
     }
-    const fitsBudget = budgetFits
-      ? e.tokensThisMinute + requestCost <= tpmBudget
-      : e.tokensThisMinute === 0;
-    let availableAt = fitsBudget ? now : e.windowStart + 60000;
+    const remaining =
+      e.remainingTokens != null && (!e.resetAt || e.resetAt > now) ? e.remainingTokens : null;
+    let availableAt: number;
+    if (remaining != null) {
+      availableAt = remaining >= requestCost ? now : Math.max(now, e.resetAt || now);
+    } else {
+      const fitsBudget = budgetFits
+        ? e.tokensThisMinute + requestCost <= budget
+        : e.tokensThisMinute === 0;
+      availableAt = fitsBudget ? now : e.windowStart + 60000;
+    }
     if (e.cooldownUntil > now) availableAt = Math.max(availableAt, e.cooldownUntil);
     soonest = Math.min(soonest, availableAt);
   }
@@ -210,6 +264,8 @@ export function markRateLimited(
   if (!entry) return 0;
   const waitMs = parseRetryAfterMs(errText) ?? fallbackMs;
   entry.cooldownUntil = Math.max(entry.cooldownUntil, Date.now() + waitMs);
+  entry.remainingTokens = 0;
+  entry.resetAt = Math.max(entry.resetAt || 0, Date.now() + waitMs);
   return waitMs;
 }
 
@@ -220,6 +276,24 @@ export function releaseTokens(agentId: string, baseUrl: string, key: string, tok
   const entry = pool.entries.find((e) => e.key === key);
   if (!entry) return;
   entry.tokensThisMinute = Math.max(0, entry.tokensThisMinute - Math.max(0, tokens));
+}
+
+/** 成功请求后，用供应商返回的真实 usage 替换本地预留的估算值。 */
+export function adjustTokens(
+  agentId: string,
+  baseUrl: string,
+  key: string,
+  reserved: number,
+  actual: number,
+) {
+  const pool = pools[scopeId(agentId, baseUrl)];
+  if (!pool) return;
+  const entry = pool.entries.find((e) => e.key === key);
+  if (!entry) return;
+  entry.tokensThisMinute = Math.max(
+    0,
+    entry.tokensThisMinute - Math.max(0, reserved) + Math.max(0, actual),
+  );
 }
 
 /**
@@ -250,7 +324,7 @@ export function poolStatus(agentId: string, baseUrl: string): PoolStatus {
     return { total: 0, ready: 0, cooling: 0, tokensThisMinute: 0, waitMs: 0 };
   }
   const now = Date.now();
-  const budget = defaultTpmBudget(baseUrl);
+  const budget = defaultTpmBudget(baseUrl, agentId);
   // 用上一次请求的体积估算下一次，避免 UI 在 TPM 预算临界时误报“可用”
   const nextCost = pool.lastRequestTokens || 2000;
   let ready = 0;
@@ -265,9 +339,15 @@ export function poolStatus(agentId: string, baseUrl: string): PoolStatus {
     }
     tokensThisMinute += e.tokensThisMinute;
     if (e.cooldownUntil > now) cooling += 1;
-    const withinBudget = e.tokensThisMinute === 0 || e.tokensThisMinute + nextCost <= budget;
+    const remaining =
+      e.remainingTokens != null && (!e.resetAt || e.resetAt > now) ? e.remainingTokens : null;
     let available = now;
-    if (!withinBudget) available = Math.max(available, e.windowStart + 60000);
+    if (remaining != null) {
+      if (remaining < nextCost) available = Math.max(available, e.resetAt || e.windowStart + 60000);
+    } else {
+      const withinBudget = e.tokensThisMinute === 0 || e.tokensThisMinute + nextCost <= budget;
+      if (!withinBudget) available = Math.max(available, e.windowStart + 60000);
+    }
     if (e.cooldownUntil > now) available = Math.max(available, e.cooldownUntil);
     if (available <= now) ready += 1;
     else waitMs = Math.min(waitMs, available - now);

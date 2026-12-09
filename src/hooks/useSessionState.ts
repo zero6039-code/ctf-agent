@@ -72,10 +72,20 @@ export function useSessionState() {
     }));
   };
 
+  // 语义压缩结果：整体替换而不是继续追加，避免摘要无限增长。
+  const setSessionSummary = (sessionId: string, agentId: string, content: string) => {
+    const text = (content || "").replace(/\s+/g, " ").trim();
+    if (!text) return;
+    setSessions(prev => prev.map(s => {
+      if (s.id !== sessionId) return s;
+      return { ...s, summaries: { ...(s.summaries || {}), [agentId]: text } };
+    }));
+  };
+
   return {
     sessions, setSessions, sessionsRef,
     activeSessionId, setActiveSessionId, activeSessionIdRef,
     activeSession, activeTab, currentMessages, sandboxSessionId,
-    getSession, appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary
+    getSession, appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary, setSessionSummary
   };
 }

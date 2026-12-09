@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { buildFailureHint } from "../utils/command";
+import { learnRateLimit } from "../utils/keyPool";
 
 export function useListeners(props: any) {
   const {
@@ -19,6 +20,7 @@ export function useListeners(props: any) {
       const agent_id = payload.agent_id;
       const content = payload.content || "";
       const reasoning = payload.reasoning || "";
+      const toolCalls = Array.isArray(payload.tool_calls) ? payload.tool_calls : null;
       const done = !!payload.done;
       if (!agent_id) return;
       if (cancelledAgentsRef.current[agent_id]) {
@@ -35,26 +37,29 @@ export function useListeners(props: any) {
       // 否则后台会话的流式输出会被错误写入用户正在查看的会话。
       const sid = payload.session_id || activeSessionIdRef.current;
       const streamKey = `${sid}:${agent_id}`;
-      if (sid && (content || reasoning)) {
+      if (sid && (content || reasoning || (toolCalls && toolCalls.length))) {
         const prevBuf = latestAgentTextRef.current[streamKey] || { content: "", reason: "" };
         latestAgentTextRef.current[streamKey] = {
-          content: prevBuf.content + (content || ""),
-          reason: prevBuf.reason + (reasoning || ""),
+          content: (prevBuf.content || "") + (content || ""),
+          reason: (prevBuf.reason || "") + (reasoning || ""),
+          toolCalls: (toolCalls && toolCalls.length) ? toolCalls : prevBuf.toolCalls,
         };
-        setSessions((prev: any) => prev.map((session: any) => {
-          if (session.id !== sid) return session;
-          const chats = { ...(session.chats || {}) };
-          const agentChat = [...(chats[agent_id] || [])];
-          if (agentChat.length === 0) return session;
-          const lastMsg = { ...agentChat[agentChat.length - 1] };
-          if (lastMsg.role === "assistant" && lastMsg.kind !== "tool") {
-            if (reasoning) lastMsg.reason = (lastMsg.reason || "") + reasoning;
-            if (content) lastMsg.content = (lastMsg.content || "") + content;
-            agentChat[agentChat.length - 1] = lastMsg;
-          }
-          chats[agent_id] = agentChat;
-          return { ...session, chats };
-        }));
+        if (content || reasoning) {
+          setSessions((prev: any) => prev.map((session: any) => {
+            if (session.id !== sid) return session;
+            const chats = { ...(session.chats || {}) };
+            const agentChat = [...(chats[agent_id] || [])];
+            if (agentChat.length === 0) return session;
+            const lastMsg = { ...agentChat[agentChat.length - 1] };
+            if (lastMsg.role === "assistant" && lastMsg.kind !== "tool") {
+              if (reasoning) lastMsg.reason = (lastMsg.reason || "") + reasoning;
+              if (content) lastMsg.content = (lastMsg.content || "") + content;
+              agentChat[agentChat.length - 1] = lastMsg;
+            }
+            chats[agent_id] = agentChat;
+            return { ...session, chats };
+          }));
+        }
       }
 
       if (done) {
@@ -66,8 +71,9 @@ export function useListeners(props: any) {
         if (doneSid) {
           updateLastAssistantMessage(doneSid, agent_id, (m: any) => ({ ...m, finishedAt: Date.now() }));
           const finalContent = (buf.content || "").trim();
-          if (finalContent) {
-            void handleCompletedAgentMessageRef.current(doneSid, agent_id, finalContent);
+          const finalToolCalls = Array.isArray(buf.toolCalls) ? buf.toolCalls : [];
+          if (finalContent || finalToolCalls.length) {
+            void handleCompletedAgentMessageRef.current(doneSid, agent_id, finalContent, finalToolCalls);
           } else if ((buf.reason || "").trim()) {
             updateLastAssistantMessage(doneSid, agent_id, (m: any) => ({ ...m, content: m.content || "（无可见回复，请重试或检查模型输出格式）" }));
             if (agent_id !== "group_chat") {
@@ -214,7 +220,23 @@ export function useListeners(props: any) {
     return () => { unlisten.then((f) => f()); };
   }, []);
 
-
-
-
+  // 学习供应商响应头里的真实 TPM 上限 / 剩余额度，覆盖 providers.ts 的静态预算。
+  useEffect(() => {
+    if (!(window as any).__TAURI_INTERNALS__) return;
+    const unlisten = listen("rate_limit", (event) => {
+      const p = (event.payload || {}) as any;
+      if (!p.agent_id || !p.api_key) return;
+      const agent = getAgent(p.agent_id);
+      if (!agent) return;
+      learnRateLimit(
+        agent.id,
+        agent.baseUrl,
+        String(p.api_key),
+        typeof p.limit_tokens === "number" ? p.limit_tokens : null,
+        typeof p.remaining_tokens === "number" ? p.remaining_tokens : null,
+        typeof p.reset_ms === "number" ? p.reset_ms : null,
+      );
+    });
+    return () => { unlisten.then((f) => f()); };
+  }, []);
 }

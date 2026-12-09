@@ -64,6 +64,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             commands::ai::call_ai_agent,
+            commands::ai::summarize_text,
+            commands::lessons::load_lessons,
+            commands::lessons::save_lessons,
             commands::sandbox::sandbox_exec,
             commands::sandbox::sandbox_destroy,
             load_app_config,

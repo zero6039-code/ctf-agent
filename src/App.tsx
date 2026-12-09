@@ -20,7 +20,7 @@ function App() {
   const { 
     sessions, setSessions, sessionsRef, activeSessionId, setActiveSessionId, activeSessionIdRef,
     activeSession, activeTab, currentMessages, sandboxSessionId, getSession,
-    appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary
+    appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary, setSessionSummary
   } = useSessionState();
 
   const workspaceMountRef = useRef<WorkspaceMount>(DEFAULT_WORKSPACE_MOUNT);
@@ -29,12 +29,14 @@ function App() {
   const handledActionsRef = useRef<Record<string, number>>({});
   const retryCountsRef = useRef<Record<string, number>>({});
   const consecutiveFailuresRef = useRef<Record<string, number>>({});
-  const latestAgentTextRef = useRef<Record<string, {content:string; reason:string}>>({});
-  const handleCompletedAgentMessageRef = useRef<(sessionId:string, agentId:string, content:string)=>Promise<void>>(async()=>{});
+  const latestAgentTextRef = useRef<Record<string, {content:string; reason:string; toolCalls?: any[]}>>({});
+  const handleCompletedAgentMessageRef = useRef<(sessionId:string, agentId:string, content:string, toolCalls?: any[])=>Promise<void>>(async()=>{});
 
   const [workspaceMount, setWorkspaceMount] = useState<WorkspaceMount>(DEFAULT_WORKSPACE_MOUNT);
-  const [execMode, setExecMode] = useState<ExecMode>("wsl");
-  const execModeRef = useRef<ExecMode>("wsl");
+  const [execMode, setExecMode] = useState<ExecMode>("docker");
+  const execModeRef = useRef<ExecMode>("docker");
+  const [allowUnsandboxed, setAllowUnsandboxed] = useState(false);
+  const allowUnsandboxedRef = useRef(false);
   const [dockerNetwork, setDockerNetwork] = useState<DockerNetwork>("bridge");
   const dockerNetworkRef = useRef<DockerNetwork>("bridge");
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -67,6 +69,7 @@ function App() {
 
   useEffect(() => { workspaceMountRef.current = workspaceMount; }, [workspaceMount]);
   useEffect(() => { execModeRef.current = execMode; }, [execMode]);
+  useEffect(() => { allowUnsandboxedRef.current = allowUnsandboxed; }, [allowUnsandboxed]);
   useEffect(() => { dockerNetworkRef.current = dockerNetwork; }, [dockerNetwork]);
   // UI 禁用态：只代表“当前激活会话 + 当前 Tab 的 Agent”是否在跑沙盒命令。
   const sandboxBusy = !!(activeSession && activeTab && sandboxBusyMap[sandboxBusyKey(activeSession.id, activeTab)]);
@@ -86,7 +89,7 @@ function App() {
   const { persistConfig } = useAppConfig({
     agents, setAgents, sessions, setSessions, activeSessionId, setActiveSessionId,
     workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork,
-    backupKeys, setBackupKeys
+    backupKeys, setBackupKeys, allowUnsandboxed, setAllowUnsandboxed
   });
 
   // 额度用尽时尝试从备用池取一个可解析的 Key：
@@ -114,7 +117,8 @@ function App() {
         workspaceMountRef.current,
         execModeRef.current,
         dockerNetworkRef.current,
-        rest
+        rest,
+        allowUnsandboxedRef.current
       ).catch(console.warn);
       return { ok: true, providerLabel: resolved.providerLabel };
     }
@@ -159,15 +163,15 @@ function App() {
   };
 
   const { runSandboxCommand, requestOrRunCommand, approvePendingDelete, rejectPendingDelete, approvePendingInstall, rejectPendingInstall } = useSandbox({
-    activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, setSandboxBusyFor, isSandboxBusy,
+    activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, allowUnsandboxedRef, setSandboxBusyFor, isSandboxBusy,
     setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent, upsertAttempt,
     startAgentRun: (...args: any[]) => agentRunnerRef.current.startAgentRun(...args)
   });
 
-  const { startAgentRun, handleCompletedAgentMessage } = useAgentRunner({
+  const { startAgentRun, handleCompletedAgentMessage, compactSummary } = useAgentRunner({
     agentsRef, loadingAgents, setLoadingAgents, loadingAgentsRef, getAgent,
     sessions, setSessions, activeSessionId, setActiveSessionId, getSession,
-    appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary, postGroup,
+    appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary, setSessionSummary, postGroup,
     updateTasks, upsertTask, upsertClue, upsertAttempt, extractCluesFromLog, requestOrRunCommand, runSandboxCommand,
     handledActionsRef, retryCountsRef, consecutiveFailuresRef, isSandboxBusy, cancelledAgentsRef,
     claimBackupKey
@@ -180,7 +184,7 @@ function App() {
     handleSend, stopAgentOutput, deleteMessage, handleSendPrefill
   } = useUserActions({
     inputText, setInputText, loadingAgents, sandboxBusy, activeTab, activeSession, agents,
-    upsertClue, postGroup, requestOrRunCommand, appendMessage, setSessions, updateSessionSummary,
+    upsertClue, postGroup, requestOrRunCommand, appendMessage, setSessions, updateSessionSummary, compactSummary,
     startAgentRun, cancelledAgentsRef, setLoadingAgents, setActiveSessionId, retryCountsRef
   });
 
@@ -223,6 +227,7 @@ function App() {
       setSessions={setSessions} setAgents={setAgents} persistConfig={persistConfig}
       confirmDeleteSession={confirmDeleteSession} isSettingsOpen={isSettingsOpen} setExecMode={setExecMode}
       setDockerNetwork={setDockerNetwork} setWorkspaceMount={setWorkspaceMount} handleSaveConfig={handleSaveConfig}
+      allowUnsandboxed={allowUnsandboxed} setAllowUnsandboxed={setAllowUnsandboxed}
       backupKeys={backupKeys} setBackupKeys={setBackupKeys}
       appWindow={appWindow} isMaximized={isMaximized} setIsMaximized={setIsMaximized}
     />

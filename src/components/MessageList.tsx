@@ -19,7 +19,6 @@ type Props = {
   rejectPendingInstall: (agentId: string, msgIndex: number, command: string) => void;
   manualSaveClue: (agentId: string, content: string) => void;
   sandboxBusy: boolean;
-  isCurrentLoading: boolean;
   displayName: (id?: string) => string;
   reasonKey: (sessionId: string, tab: string, idx: number) => string;
 };
@@ -29,7 +28,7 @@ export default function MessageList(props: Props) {
     activeTab, activeSession, messages: visibleMessages, activeAgentName, copiedKey,
     openReasonKeys, copyText, toggleReason, deleteMessage, saveAndResend,
     approvePendingDelete, rejectPendingDelete, approvePendingInstall, rejectPendingInstall,
-    manualSaveClue, sandboxBusy, displayName, reasonKey, isCurrentLoading
+    manualSaveClue, sandboxBusy, displayName, reasonKey
   } = props;
 
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
@@ -101,12 +100,6 @@ export default function MessageList(props: Props) {
         const rKey = reasonKey(activeSession?.id || "none", activeTab, idx);
         const reasonOpen = !!openReasonKeys[rKey];
         const isEditing = editingIdx === idx;
-        const isThinking = !!isAgentLoading && idx === visibleMessages.length - 1 && msg.role === "assistant" && !isTool && !!msg.startedAt && !msg.finishedAt;
-        const reasonEnd = msg.finishedAt ?? (isThinking ? now : undefined);
-        const reasonSeconds = msg.startedAt && reasonEnd ? Math.max(0, Math.floor((reasonEnd - msg.startedAt) / 1000)) : null;
-        const reasonTiming = reasonSeconds === null
-          ? ""
-          : `（${isThinking ? "" : "用时 "}${reasonSeconds < 1 ? "<1" : reasonSeconds} 秒）`;
 
         const title = isTool ? "工具日志" : (isUser ? fromName : (msg.from ? `${fromName}${toName ? ` → ${toName}` : ""}` : (activeTab === "group_chat" ? "系统" : activeAgentName)));
 

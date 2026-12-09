@@ -49,6 +49,8 @@ export default function MainView(props: any) {
         /* 群星风图标悬停放大 */
         .task-item-icon { transition: all 0.2s ease; }
         .task-hover-container:hover .task-item-icon { transform: scale(1.15); box-shadow: 0 0 20px rgba(77, 107, 254, 0.8) !important; }
+        .task-hover-container .task-close-btn { display: none; position: absolute; top: -4px; right: -4px; z-index: 10; width: 16px; height: 16px; background: #ff5c5c; color: white; border-radius: 50%; align-items: center; justify-content: center; font-size: 10px; cursor: pointer; box-shadow: 0 2px 6px rgba(255,92,92,0.4); border: 1px solid rgba(255,255,255,0.2); }
+        .task-hover-container:hover .task-close-btn { display: flex; }
         
         @keyframes fadeIn { from { opacity: 0; transform: translate(-50%, -5px); } to { opacity: 1; transform: translate(-50%, 0); } }
         @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
@@ -89,6 +91,11 @@ export default function MainView(props: any) {
               ) : (
                 (activeSession?.tasks || []).filter((t: any) => t.status !== "done").map((t: any) => (
                   <div key={t.id} className="task-hover-container">
+                    {/* 悬浮 X 按钮 */}
+                    <div className="task-close-btn" onClick={(e) => {
+                      e.stopPropagation();
+                      setSessions(prev => prev.map(s => s.id === activeSession?.id ? { ...s, tasks: s.tasks.filter((x: any) => x.id !== t.id) } : s));
+                    }}>✕</div>
                     {/* 类似群星的发光圆形图标 */}
                     <div className="task-item-icon" style={{ 
                       width: 36, height: 36, borderRadius: "50%",
@@ -103,9 +110,16 @@ export default function MainView(props: any) {
 
                     {/* 悬停毛玻璃弹窗 */}
                     <div className="task-hover-content">
-                      <div style={{ fontSize: 13, fontWeight: 600, color: t.status === "in_progress" ? "#4d6bfe" : "#ff5c5c", marginBottom: 10, borderBottom: "1px solid rgba(255,255,255,0.1)", paddingBottom: 8, display: "flex", alignItems: "center", gap: 6 }}>
-                        <IconTask /> 任务详情
-                      </div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: t.status === "in_progress" ? "#4d6bfe" : "#ff5c5c", marginBottom: 10, borderBottom: "1px solid rgba(255,255,255,0.1)", paddingBottom: 8, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <IconTask /> 任务详情
+      </div>
+      <button onClick={(e) => { 
+        e.stopPropagation(); 
+        // 默认提供前端状态移除逻辑，若已有具体 deleteTask 方法请替换此段
+        setSessions(prev => prev.map(s => s.id === activeSession?.id ? { ...s, tasks: s.tasks.filter((x: any) => x.id !== t.id) } : s));
+      }} style={{ background: "transparent", border: "none", color: "#9a9aa6", cursor: "pointer", fontSize: 14, padding: 0, display: "flex", transition: "color 0.2s" }} onMouseEnter={(e) => e.currentTarget.style.color = "#ff5c5c"} onMouseLeave={(e) => e.currentTarget.style.color = "#9a9aa6"}>✕</button>
+    </div>
                       <div style={{ fontSize: 13, color: "#ececf0", marginBottom: 10, lineHeight: 1.5 }}>{t.title}</div>
                       <div style={{ display: "flex", justifyContent: "space-between", color: "#9a9aa6", fontSize: 12 }}>
                         <span>状态: {t.status}</span>

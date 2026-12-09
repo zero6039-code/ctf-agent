@@ -27,6 +27,16 @@ futures-util = "0.3.34"
 tokio = { version = "1", features = ["process", "io-util", "time", "macros", "rt"] }
 urlencoding = "2"
 
+aes-gcm = "0.10"
+base64 = "0.22"
+rand = "0.8"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1

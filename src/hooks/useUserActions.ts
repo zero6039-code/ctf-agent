@@ -105,8 +105,8 @@ export function useUserActions(props: any) {
       const isWrong = /incorrect|不对|错了|错误|flag不对|答案不对|wrong|不正确/i.test(raw);
       const needsTargetAction = /flag|root|提权|shell|目录|读取|登录|telnet|ssh|ftp|smb|nmap|枚举|漏洞|利用|执行|命令|\bctf\b|靶机/i.test(raw);
       const leaderText = isWrong
-        ? `用户反馈上一个答案不正确/任务结果有误。不要停止，也不要只把任务标记 blocked。请复盘原因，给出替代答案或下一步验证动作；必要时 web_search 或 delegate 给空闲 Worker 去靶机核验。\n用户原文：${raw}\n\n请按规则输出 JSON（delegate/web_search/summary/message/plan/task_update/request_install）。`
-        : `用户目标：\n${raw}\n\n请按规则输出 JSON（delegate/web_search/summary/message/plan/task_update/request_install）。如果用户未指定 Agent，优先 delegate 给 any。${needsTargetAction ? "这是靶机操作/取证/找flag类任务：必须优先 delegate 给空闲 Worker 去执行命令（不要用 web_search 找 flag）。" : "遇到CTF概念题不确定答案先 web_search/派 Worker 核实，不要猜。"}不要把JSON原样作为给用户的回复内容，JSON仅用于系统执行。`;
+        ? `用户反馈上一个答案不正确/任务结果有误。不要停止，也不要只把任务标记 blocked。请复盘原因，给出替代答案或下一步验证动作；必要时 web_search 或 delegate 给空闲 Worker 去靶机核验。\n用户原文：${raw}\n\n请按规则输出 JSON（delegate/delegate_batch/web_search/summary/message/plan/task_update/request_install）。`
+        : `用户目标：\n${raw}\n\n请按规则输出 JSON（delegate/delegate_batch/web_search/summary/message/plan/task_update/request_install）。如果用户未指定 Agent，优先 delegate 给 any。${needsTargetAction ? "这是靶机操作/取证/找flag类任务：必须优先 delegate 给空闲 Worker 去执行命令（不要用 web_search 找 flag）。" : "遇到CTF概念题不确定答案先 web_search/派 Worker 核实，不要猜。"}不要把JSON原样作为给用户的回复内容，JSON仅用于系统执行。`;
       await startAgentRun(activeSession.id, "leader", leaderText, { silentUser: true });
       return;
     }
@@ -159,7 +159,7 @@ export function useUserActions(props: any) {
     if (!currentAgent) return;
     if (activeTab === "leader") {
       appendMessage(activeSession.id, "leader", { role: "user", kind: "chat", content: text });
-      await startAgentRun(activeSession.id, "leader", `用户目标：\n${text}\n\n请按规则输出 JSON（delegate/web_search/summary/message/plan/task_update/request_install）。如果用户未指定 Agent，优先 delegate 给 any。不要把JSON原样作为给用户的回复内容，JSON仅用于系统执行。`, { silentUser: true });
+      await startAgentRun(activeSession.id, "leader", `用户目标：\n${text}\n\n请按规则输出 JSON（delegate/delegate_batch/web_search/summary/message/plan/task_update/request_install）。如果用户未指定 Agent，优先 delegate 给 any。不要把JSON原样作为给用户的回复内容，JSON仅用于系统执行。`, { silentUser: true });
     } else {
       appendMessage(activeSession.id, activeTab, { role: "user", kind: "chat", content: text });
       await startAgentRun(activeSession.id, activeTab, text, { silentUser: true });

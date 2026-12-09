@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { buildFailureHint } from "../utils/command";
 import { learnRateLimit } from "../utils/keyPool";
@@ -12,6 +12,7 @@ export function useListeners(props: any) {
   } = props;
 
   const MAX_TOOL_FAIL_NUDGE = 6;
+  const toolLogBufferRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     if (!(window as any).__TAURI_INTERNALS__) return;
@@ -105,6 +106,11 @@ export function useListeners(props: any) {
       const done = !!payload.done;
       const exit_code = payload.exit_code;
       if (!agent_id || !session_id) return;
+      const logKey = `${session_id}:${agent_id}`;
+      if (chunk) {
+        const prefix = stream === "stderr" ? "[stderr] " : (stream === "status" ? "[status] " : "");
+        toolLogBufferRef.current[logKey] = (toolLogBufferRef.current[logKey] || "") + prefix + chunk + "\n";
+      }
       setSessions((prev: any) => prev.map((session: any) => {
         if (session.id !== session_id) return session;
         const chats = { ...(session.chats || {}) };
@@ -129,10 +135,15 @@ export function useListeners(props: any) {
         setLoadingAgents((prev: any) => ({ ...prev, [agent_id]: false }));
         const session = getSession(session_id);
         const agent = getAgent(agent_id);
+        const buffered = toolLogBufferRef.current[logKey] || "";
+        delete toolLogBufferRef.current[logKey];
         if (session && agent && agent.role === "worker") {
           const toolLogs = (session.chats[agent_id] || []).filter((m: any) => m.kind === "tool");
-          const last = toolLogs[toolLogs.length - 1]?.content || "";
-          const clipped = last.length > 6000 ? last.slice(-6000) : last;
+          const fallback = toolLogs[toolLogs.length - 1]?.content || "";
+          const last = buffered || fallback;
+          const clipped = last.length > 12000
+            ? last.slice(0, 2000) + "\n...[truncated]...\n" + last.slice(-10000)
+            : last;
           const exitNum = typeof exit_code === "number" ? exit_code : Number(exit_code);
           const failed = Number.isFinite(exitNum) ? exitNum !== 0 : false;
           
@@ -205,7 +216,10 @@ export function useListeners(props: any) {
           } else if (failed) {
             followup = `[TOOL_RESULT]\nexit_code=${exit_code ?? "unknown"}\nlog:\n${clipped}\n\n命令执行失败（exit=${exit_code ?? "unknown"}）。${failHint}\n\n先根据 stderr 判断原因，换一种方法重试（最多 2 次，例如换参数、换工具、加 timeout、改用 python3 socket），不要原样重跑同一命令。确实无法推进时，输出 {"action":"report","outcome":"blocked","content":"失败原因 + 已试过什么 + 下一步建议"}。`;
           } else {
-            followup = `[TOOL_RESULT]\nexit_code=${exit_code ?? "unknown"}\nlog:\n${clipped}\n\n请分析本次执行结果：\n1. 如果发现了新的路径、账号密码、开放端口、漏洞等【重要线索】，先输出 {"action":"clue","title":"...","detail":"..."} 存入情报池。\n2. 无新线索就直接继续下一步（run_shell）；完成任务输出 {"action":"report","outcome":"success",...}。`;
+            const hasFlag = /flag\{[^}]*\}/i.test(clipped) || /\b[0-9a-f]{32}\b/i.test(clipped) || /\buid=0\b/.test(clipped);
+            followup = hasFlag
+              ? `[TOOL_RESULT]\nexit_code=${exit_code ?? "unknown"}\nlog:\n${clipped}\n\n【强制上报】本次输出已包含疑似 flag 或 uid=0 证据。禁止继续 run_shell 或 clue，下一步只能输出：\n{"action":"report","outcome":"success","content":"拿到 flag: <从 log 中复制的值>","evidence":"<命令 + 关键输出>"}\n只有确认是误报（例如测试字符串）才允许继续 run_shell。`
+              : `[TOOL_RESULT]\nexit_code=${exit_code ?? "unknown"}\nlog:\n${clipped}\n\n请分析本次执行结果：\n1. 如发现新的路径、账号密码、开放端口、漏洞等【重要线索】，先输出 {"action":"clue","title":"...","detail":"..."} 存入情报池。\n2. 无新线索就直接继续下一步（run_shell）；完成任务输出 {"action":"report","outcome":"success",...}。`;
           }
             
           // 拦截安装失败死循环

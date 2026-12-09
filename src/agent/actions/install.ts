@@ -1,0 +1,32 @@
+import type { ActionCtx } from "./types";
+import { MAX_AUTO_NUDGE } from "../constants";
+
+export async function handleInstall(ctx: ActionCtx): Promise<void> {
+  const { sessionId, agentId, agent, action, postGroup, appendMessage, startAgentRun, handledActionsRef, bumpRetry } = ctx;
+  const tool = String(action.tool || action.name || "").trim();
+  const reason = String(action.reason || action.content || "").trim();
+  const command = String(action.command || action.cmd || "").trim();
+
+  const installRequestKey = `install-req:${sessionId}:${agentId}:${tool}`;
+  const nowTs = Date.now();
+  const prevReq = handledActionsRef.current[installRequestKey] || 0;
+  if (nowTs - prevReq < 15000) {
+    const attempts = bumpRetry(`nudge:${sessionId}:${agentId}:install:${tool}`);
+    if (attempts > MAX_AUTO_NUDGE) {
+      postGroup(sessionId, "system", `${agent?.name || agentId} 已连续 ${MAX_AUTO_NUDGE} 次重复申请安装 ${tool}，已停止自动纠正。请手动决定是否安装。`, "error", agentId);
+    } else {
+      postGroup(sessionId, agentId, `拒绝重复申请安装：${tool}。请立刻改用 python3 或 nc 等替代方案。（第 ${attempts}/${MAX_AUTO_NUDGE} 次）`, "error");
+      await startAgentRun(sessionId, agentId, `[SYSTEM] 你正在反复申请安装 ${tool}，这已经被系统拦截。禁止再次申请。立刻使用 python3 编写替代脚本，或直接使用 nc。`, { silentUser: true });
+    }
+    return;
+  }
+  handledActionsRef.current[installRequestKey] = nowTs;
+
+  if (agent.role === "worker") {
+    postGroup(sessionId, agentId, `申请安装工具：${tool}，原因：${reason}，等待指挥官评估。`, "install_request", "leader");
+    await startAgentRun(sessionId, "leader", `[INSTALL_REQUEST]\nfrom: ${agent.name} (${agent.id})\ntool: ${tool}\nreason: ${reason}\ncommand: ${command}\n\n请指挥官评估：\n1. 是否真的缺失该工具？是否可以用 python3/socket 或 nc 绕过？\n2. 如果必须安装，请输出 JSON: {"action":"request_install","tool":"${tool}","reason":"${reason}","command":"${command}"}，系统将向用户弹出确认按钮。\n请不要自行执行安装。`, { silentUser: true });
+  } else {
+    appendMessage(sessionId, "leader", { role: "assistant", kind: "tool", content: `⚠️ 申请安装工具：${tool}\n原因：${reason}\n建议命令：${command}\n`, pendingAction: { type: "install-confirm", tool, command, requestedBy: "leader" } });
+    postGroup(sessionId, "leader", `已请求安装工具：${tool}，请在【指挥官】窗口点击同意或拒绝。`, "install_request", "user");
+  }
+}

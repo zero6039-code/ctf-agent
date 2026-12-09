@@ -1,6 +1,18 @@
 // 与 prompts.ts / useAgentRunner.ts 的动作协议一一对应。
 // strict:true 要求所有字段出现在 required 中，因此未使用字段由模型输出空字符串 / 空数组。
 
+const LEADER_BATCH_ITEM = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    to: { type: "string", description: "Worker id；自动分配用 any" },
+    goal: { type: "string", description: "相互独立的一步子任务目标（8-400 字）" },
+    commands: { type: "array", items: { type: "string" }, description: "1-6 条具体可执行命令" },
+    done_when: { type: "string", description: "可验收的完成条件（8-300 字）" },
+  },
+  required: ["to", "goal", "commands", "done_when"],
+};
+
 export const LEADER_ACTION_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -8,7 +20,7 @@ export const LEADER_ACTION_SCHEMA = {
     thought: { type: "string", description: "2-6 行中文判断，给用户看" },
     action: {
       type: "string",
-      enum: ["delegate", "plan", "task_update", "web_search", "summary", "message", "request_install"],
+      enum: ["delegate", "delegate_batch", "plan", "task_update", "web_search", "summary", "message", "request_install"],
     },
     to: { type: "string", description: "delegate 目标 worker id；否则空字符串" },
     task: { type: "string", description: "一句话任务摘要（给人看）；delegate 的结构化内容放 task_goal/task_commands/done_when" },
@@ -32,6 +44,11 @@ export const LEADER_ACTION_SCHEMA = {
         required: ["title", "assignee", "notes", "commands", "done_when"],
       },
     },
+    batch: {
+      type: "array",
+      description: "delegate_batch 的 1-4 个独立子任务；其他动作用 []",
+      items: LEADER_BATCH_ITEM,
+    },
     task_id: { type: "string" },
     status: { type: "string", enum: ["pending", "in_progress", "blocked", "done", ""] },
     note: { type: "string" },
@@ -41,7 +58,7 @@ export const LEADER_ACTION_SCHEMA = {
   },
   required: [
     "thought", "action", "to", "task", "task_goal", "task_commands", "done_when",
-    "query", "content", "tasks", "task_id", "status", "note", "tool", "reason", "command",
+    "query", "content", "tasks", "batch", "task_id", "status", "note", "tool", "reason", "command",
   ],
 };
 
@@ -100,6 +117,13 @@ export const LEADER_TOOLS: AgentToolDef[] = [
     task_commands: SS("1-6 条具体可执行命令"),
     done_when: S("可验证的完成条件（8-300字）"),
   }, ["to", "task", "task_goal", "task_commands", "done_when"]),
+  fnTool("delegate_batch", "一次并行派发最多 4 个相互独立的子任务；有依赖关系时用 delegate。", {
+    batch: {
+      type: "array",
+      description: "1-4 个相互独立的子任务",
+      items: LEADER_BATCH_ITEM,
+    },
+  }, ["batch"]),
   fnTool("plan", "制定任务清单并写入任务板。", {
     tasks: {
       type: "array",

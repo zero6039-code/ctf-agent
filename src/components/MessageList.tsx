@@ -34,6 +34,7 @@ export default function MessageList(props: Props) {
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const msgTimeCache = useRef<Record<string, number>>({});
   const hasStreaming = visibleMessages.some((m: any) => m.startedAt && !m.finishedAt && !m.content?.includes("无可见回复") && !m.content?.includes("失败"));
   useEffect(() => {
     if (!hasStreaming) return;
@@ -102,6 +103,12 @@ export default function MessageList(props: Props) {
         const isEditing = editingIdx === idx;
 
         const title = isTool ? "工具日志" : (isUser ? fromName : (msg.from ? `${fromName}${toName ? ` → ${toName}` : ""}` : (activeTab === "group_chat" ? "系统" : activeAgentName)));
+          const cacheKey = `${activeTab}-${idx}-${msg.content?.slice(0, 20)}-${msg.from}`;
+          if (!msgTimeCache.current[cacheKey]) {
+            msgTimeCache.current[cacheKey] = Date.now();
+          }
+          const msgTime = (msg as any).finishedAt || (msg as any).startedAt || (msg as any).timestamp || msgTimeCache.current[cacheKey];
+          const timeStr = msgTime ? new Date(msgTime).toLocaleTimeString('zh-CN', { hour12: false }) : "";
 
         return (
           <div key={idx} style={{ marginBottom: 20, display: "flex", justifyContent: alignRight ? "flex-end" : "flex-start" }}>
@@ -135,8 +142,9 @@ export default function MessageList(props: Props) {
                   }}>
                     {/* 名字/称呼显示在顶部 (DeepSeek 对于 AI 是无背景标题，对于用户是隐藏的) */}
                     {!isUser && (
-                      <div style={{ fontSize: 12, color: "#9a9aa6", marginBottom: 6, fontWeight: 600 }}>
-                        {title}{msg.meta ? ` · ${msg.meta}` : ""}
+                      <div style={{ fontSize: 12, color: "#9a9aa6", marginBottom: 6, fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+                        <span>{title}{msg.meta ? ` · ${msg.meta}` : ""}</span>
+                        {timeStr && <span style={{ fontSize: 11, color: "#6a6a75", fontWeight: 400 }}>{timeStr}</span>}
                       </div>
                     )}
                     

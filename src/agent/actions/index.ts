@@ -8,6 +8,7 @@ import { handleSummary } from "./summary";
 import { handleRequestWeb, handleWebSearch } from "./web";
 import { handlePlan, handleTaskUpdate, handleClaimTask } from "./task";
 import { handleDelegate, handleDelegateBatch } from "./delegate";
+import { handleSearchKb } from "./kb";
 
 export async function dispatchAction(ctx: ActionCtx): Promise<boolean> {
   const type = String(ctx.action.action || "").toLowerCase();
@@ -25,6 +26,7 @@ export async function dispatchAction(ctx: ActionCtx): Promise<boolean> {
     case "claim_task":     await handleClaimTask(ctx); return true;
     case "delegate":       await handleDelegate(ctx); return true;
     case "delegate_batch": await handleDelegateBatch(ctx); return true;
+    case "search_kb":      await handleSearchKb(ctx); return true;
     default: return false;
   }
 }

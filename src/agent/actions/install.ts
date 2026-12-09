@@ -26,7 +26,7 @@ export async function handleInstall(ctx: ActionCtx): Promise<void> {
     postGroup(sessionId, agentId, `申请安装工具：${tool}，原因：${reason}，等待指挥官评估。`, "install_request", "leader");
     await startAgentRun(sessionId, "leader", `[INSTALL_REQUEST]\nfrom: ${agent.name} (${agent.id})\ntool: ${tool}\nreason: ${reason}\ncommand: ${command}\n\n请指挥官评估：\n1. 是否真的缺失该工具？是否可以用 python3/socket 或 nc 绕过？\n2. 如果必须安装，请输出 JSON: {"action":"request_install","tool":"${tool}","reason":"${reason}","command":"${command}"}，系统将向用户弹出确认按钮。\n请不要自行执行安装。`, { silentUser: true });
   } else {
-    appendMessage(sessionId, "leader", { role: "assistant", kind: "tool", content: `⚠️ 申请安装工具：${tool}\n原因：${reason}\n建议命令：${command}\n`, pendingAction: { type: "install-confirm", tool, command, requestedBy: "leader" } });
+    appendMessage(sessionId, "leader", { role: "assistant", kind: "tool", timestamp: Date.now(), content: `⚠️ 申请安装工具：${tool}\n原因：${reason}\n建议命令：${command}\n`, pendingAction: { type: "install-confirm", tool, command, requestedBy: "leader" } });
     postGroup(sessionId, "leader", `已请求安装工具：${tool}，请在【指挥官】窗口点击同意或拒绝。`, "install_request", "user");
   }
 }

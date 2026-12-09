@@ -8,7 +8,7 @@ export function useSandbox(props: any) {
     const sessionId = sessionIdOverride || activeSession?.id || activeSessionIdRef.current; if (!sessionId) return;
     setSandboxBusyFor(sessionId, agentId, true);
     setLoadingAgents((prev: any) => ({ ...prev, [agentId]: true }));
-    appendMessage(sessionId, agentId, { role: "assistant", content: `[sandbox:${sessionId}] 准备执行...\n`, kind: "tool", streaming: true });
+    appendMessage(sessionId, agentId, { role: "assistant", content: `[sandbox:${sessionId}] 准备执行...\n`, kind: "tool", timestamp: Date.now(), streaming: true });
     try {
       await invoke("sandbox_exec", {
         agentId, sessionId, command, timeoutSecs: 120,
@@ -20,7 +20,7 @@ export function useSandbox(props: any) {
       setSandboxBusyFor(sessionId, agentId, false);
       setLoadingAgents((prev: any) => ({ ...prev, [agentId]: false }));
       const errText = String(error);
-      appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", content: `❌ 沙盒执行失败: ${errText}\n` });
+      appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", timestamp: Date.now(), content: `❌ 沙盒执行失败: ${errText}\n` });
       upsertAttempt?.(sessionId, { agentId, command, exitCode: null, ok: false, output: String(errText).slice(-2000) });
       const hint = buildFailureHint(errText, command, execModeRef.current);
       postGroup(sessionId, "system", `沙盒执行失败（${displayName(agentId)} / ${agentId}）：${errText}\n${hint}`, "error");
@@ -37,7 +37,7 @@ export function useSandbox(props: any) {
     if (!fromAgent) appendMessage(sessionId, agentId, { role: "user", content: `/run ${command}`, kind: "chat" });
     else postGroup(sessionId, agentId, `请求执行命令：\`${command}\``, "tool_request");
     if (needsDeleteConfirmation(command)) {
-      appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", content: `⚠️ 检测到危险/删除类命令，需要你的确认后才会执行。\n命令：${command}\n`, pendingAction: { type: "delete-confirm", command, requestedBy: agentId } });
+      appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", timestamp: Date.now(), content: `⚠️ 检测到危险/删除类命令，需要你的确认后才会执行。\n命令：${command}\n`, pendingAction: { type: "delete-confirm", command, requestedBy: agentId } });
       postGroup(sessionId, "system", `危险命令待确认（${agentId}）：${command}`, "approval");
       return;
     }

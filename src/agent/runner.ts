@@ -142,7 +142,7 @@ export function createRunAgentOnce(deps: RunnerDeps) {
 
       if (info.kind === "model_retired" || info.kind === "auth" || info.kind === "model_not_found") {
         updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: friendlyText, rawContent: errText }));
-        appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", content: `⚠️ ${friendlyText}` });
+        appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", timestamp: Date.now(), content: `⚠️ ${friendlyText}` });
         postGroup(sessionId, "system", `${agent.name}：${friendlyText}`, "error", agentId);
         return;
       }

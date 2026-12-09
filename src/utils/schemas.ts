@@ -20,7 +20,7 @@ export const LEADER_ACTION_SCHEMA = {
     thought: { type: "string", description: "2-6 行中文判断，给用户看" },
     action: {
       type: "string",
-      enum: ["delegate", "delegate_batch", "plan", "task_update", "web_search", "summary", "message", "request_install"],
+      enum: ["delegate", "delegate_batch", "plan", "task_update", "web_search", "search_kb", "summary", "message", "request_install"],
     },
     to: { type: "string", description: "delegate 目标 worker id；否则空字符串" },
     task: { type: "string", description: "一句话任务摘要（给人看）；delegate 的结构化内容放 task_goal/task_commands/done_when" },
@@ -69,7 +69,7 @@ export const WORKER_ACTION_SCHEMA = {
     thought: { type: "string", description: "2-5 行中文思考" },
     action: {
       type: "string",
-      enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task"],
+      enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task", "search_kb"],
     },
     command: { type: "string" },
     title: { type: "string" },
@@ -143,6 +143,7 @@ export const LEADER_TOOLS: AgentToolDef[] = [
     status: { type: "string", enum: ["pending", "in_progress", "blocked", "done"] },
     note: S(),
   }, ["task_id", "status", "note"]),
+  fnTool("search_kb", "检索安全实战经验库，获取最佳实践。", { query: S("搜索关键词，如 Nmap, SQLi, 提权") }, ["query"]),
   fnTool("web_search", "联网查公开资料/文档；禁止直接搜靶机 flag。", { query: S() }, ["query"]),
   fnTool("summary", "向用户输出最终或阶段性中文结论。", { content: S("自然中文结论") }, ["content"]),
   fnTool("message", "普通说明或群聊沟通。", { content: S() }, ["content"]),
@@ -152,6 +153,7 @@ export const LEADER_TOOLS: AgentToolDef[] = [
 ];
 
 export const WORKER_TOOLS: AgentToolDef[] = [
+  fnTool("search_kb", "检索安全实战经验库，获取最佳实践。", { query: S("搜索关键词，如 Nmap, SQLi, 提权") }, ["query"]),
   fnTool("run_shell", "在沙盒里执行一条命令，自带超时，禁止交互式阻塞。", { command: S() }, ["command"]),
   fnTool("clue", "把已确认的事实写入共享情报池。", { title: S(), detail: S("命令 + 关键输出") }, ["title", "detail"]),
   fnTool("report", "向指挥官汇报结果；只有拿到证据才用 success。", {

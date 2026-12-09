@@ -118,7 +118,7 @@ export function useListeners(props: any) {
         let idx = -1;
         for (let i = agentChat.length - 1; i >= 0; i--) { if (agentChat[i].kind === "tool" && agentChat[i].streaming) { idx = i; break; } }
         if (idx === -1) {
-          agentChat.push({ role: "assistant", kind: "tool", streaming: !done, content: `[sandbox:${session_id}] ${chunk}\n` });
+          agentChat.push({ role: "assistant", kind: "tool", timestamp: Date.now(), streaming: !done, content: `[sandbox:${session_id}] ${chunk}\n` });
         } else {
           const msg = { ...agentChat[idx] };
           const prefix = stream === "stderr" ? "[stderr] " : (stream === "status" ? "[status] " : "");

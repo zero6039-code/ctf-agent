@@ -278,18 +278,22 @@ export default function SettingsModal(props: Props) {
                     onChange={(e) => handleBaseUrlChange(agent, e.target.value)}
                     placeholder="https://api.groq.com/openai/v1"
                   />
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                  <select
+                    style={{ ...inputStyle, width: "100%", boxSizing: "border-box", marginBottom: 8 }}
+                    value={PROVIDER_PRESETS.find(p => p.id === provider.id)?.id || ""}
+                    onChange={(e) => {
+                      const p = PROVIDER_PRESETS.find(x => x.id === e.target.value);
+                      if (p) applyProvider(agent, p);
+                    }}
+                    title="选择供应商预设"
+                  >
+                    {!PROVIDER_PRESETS.some(p => p.id === provider.id) && (
+                      <option value="">自定义 / 当前配置不匹配预设</option>
+                    )}
                     {PROVIDER_PRESETS.map((p) => (
-                      <button
-                        key={p.id}
-                        style={{ ...chipStyle, borderColor: provider.id === p.id ? "rgba(120,180,255,0.9)" : undefined, background: provider.id === p.id ? "rgba(120,180,255,0.18)" : chipStyle.background }}
-                        onClick={() => applyProvider(agent, p)}
-                        title={`使用 ${p.label} 官方 Base URL 与推荐模型`}
-                      >
-                        {p.label}
-                      </button>
+                      <option key={p.id} value={p.id}>{p.label}</option>
                     ))}
-                  </div>
+                  </select>
 
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
                     <label style={{ fontSize: 12, color: "#a8a8b3" }}>Model（点击下拉选择）</label>

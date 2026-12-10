@@ -10,6 +10,7 @@ import {
   DELEGATE_REQUIRED_EXAMPLE,
 } from "../agent/constants";
 import { dispatchAction } from "../agent/actions";
+import { previewKeyWaitMs, defaultTpmBudget } from "../utils/keyPool";
 import { createRunAgentOnce } from "../agent/runner";
 import { createBackgroundTasks } from "../agent/background";
 
@@ -67,9 +68,18 @@ export function useAgentRunner(props: any) {
     if (!workers.length) return null;
     const idle = workers.filter((a: any) => isAgentIdle(sessionId, a.id));
     const pool = idle.length ? idle : workers;
+
+    // Key 池准入：优先选"现在就能立即发请求"的 Worker，避免派单即触发 runner.ts 的交接入场费。
+    // 2048 是粗估单请求成本，仅做 tiebreak；全部冷却时回退 pool，由 runner.ts 交接逻辑兜底。
+    const ready = pool.filter((a: any) => {
+      const wait = previewKeyWaitMs(a.id, a.baseUrl, 2048, defaultTpmBudget(a.baseUrl, a.id));
+      return wait === null || wait <= 500;
+    });
+    const effectivePool = ready.length ? ready : pool;
+
     const last = lastAssignedWorkerRef.current[sessionId];
-    const lastIdx = last ? pool.findIndex((a: any) => a.id === last) : -1;
-    const picked = pool[(lastIdx + 1) % pool.length];
+    const lastIdx = last ? effectivePool.findIndex((a: any) => a.id === last) : -1;
+    const picked = effectivePool[(lastIdx + 1) % effectivePool.length];
     lastAssignedWorkerRef.current[sessionId] = picked.id;
     return picked;
   };

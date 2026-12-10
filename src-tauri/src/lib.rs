@@ -50,9 +50,13 @@ fn save_app_config(app: AppHandle, content: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // 纯原生 Wayland 模式，不作任何环境变量干预
-    // 让 WebKitGTK 直接通过 text-input-v3 协议对接系统输入法
-    
+    // 强制注入 WSLg 兼容变量，防止无边框+最新Mesa驱动导致死锁
+    // SAFETY: 在主线程初始化 Tauri 之前设置环境变量，此时无其他线程在并发读取环境
+    unsafe {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![

@@ -149,12 +149,23 @@ export function extractKeywords(text: string, limit = 24): string[] {
 }
 
 /** 命中打分 + 30 天时间衰减；0/1 分不注入，避免“看似相关”的噪声。 */
+// hay 派生缓存：WeakMap 不落盘、不污染 Lesson 类型，merge 重建对象时自动失效。
+const hayCache = new WeakMap<Lesson, string>();
+const getHay = (l: Lesson): string => {
+  let h = hayCache.get(l);
+  if (h === undefined) {
+    h = `${l.category}\n${l.lesson}\n${l.whenToUse || ""}\n${l.reusablePattern || ""}`.toLowerCase();
+    hayCache.set(l, h);
+  }
+  return h;
+};
+
 export function matchLessons(all: Lesson[], keywords: string[], limit = 5): Lesson[] {
   if (!all.length || !keywords.length) return [];
   const now = Date.now();
   const scored = all
     .map((l) => {
-      const hay = `${l.category}\n${l.lesson}\n${l.whenToUse || ""}\n${l.reusablePattern || ""}`.toLowerCase();
+      const hay = getHay(l);
       let score = 0;
       for (const k of keywords) {
         if (hay.includes(k)) score += k.length >= 4 ? 2 : 1;

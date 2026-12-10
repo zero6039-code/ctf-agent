@@ -1,8 +1,11 @@
 import type { ActionCtx } from "./types";
 import { violatesSandboxPolicy } from "../sandboxPolicy";
 
+const normalizeCmd = (c: string) => c.trim().replace(/\s+/g, " ");
+const DUP_WINDOW_MS = 10 * 60 * 1000;
+
 export async function handleRunShell(ctx: ActionCtx): Promise<void> {
-  const { sessionId, agentId, agent, action, postGroup, requestOrRunCommand, startAgentRun } = ctx;
+  const { sessionId, agentId, agent, action, postGroup, requestOrRunCommand, startAgentRun, getSession } = ctx;
   const cmd = String(action.command || action.cmd || "").trim();
   if (!cmd) return;
 
@@ -18,6 +21,19 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
     postGroup(sessionId, "system", `已拦截违反沙盒策略的命令：${violation}`, "error", agentId);
     await startAgentRun(sessionId, agentId,
       `[SYSTEM] 你的命令被拦截：${violation}\n请立即改用允许的工具重新输出一个 run_shell。`,
+      { silentUser: true });
+    return;
+  }
+
+  const norm = normalizeCmd(cmd);
+  const now = Date.now();
+  const dup = (getSession(sessionId)?.attempts || [])
+    .slice(-40)
+    .find((a: any) => !a.ok && normalizeCmd(String(a.command || "")) === norm && now - a.createdAt < DUP_WINDOW_MS);
+  if (dup) {
+    postGroup(sessionId, "system", `⚠️ 该命令 10 分钟内已失败过一次（退出码 ${dup.exitCode}），结果大概率不会变，已拦截重复执行。`, "notice", agentId);
+    await startAgentRun(sessionId, agentId,
+      `[SYSTEM] 你的命令与刚才失败过的命令完全相同，已被拦截：\n${cmd}\n失败输出片段：${String(dup.output || "").slice(-300)}\n请基于这个已知结果修改命令或换思路，不要原样重试。`,
       { silentUser: true });
     return;
   }

@@ -8,6 +8,7 @@ import {
   MAX_AUTO_RETRY,
   MAX_BATCH_TASKS,
   DELEGATE_REQUIRED_EXAMPLE,
+  withJitter,
 } from "../agent/constants";
 import { dispatchAction } from "../agent/actions";
 import { previewKeyWaitMs, defaultTpmBudget } from "../utils/keyPool";
@@ -193,54 +194,51 @@ export function useAgentRunner(props: any) {
             }
           }
         } else {
+          // 注意：重试判断不再受时间窗口节流——8 秒/5 秒防抖曾经会在两次空回复间隔很短时
+          // 直接吞掉这次事件（不计数、不重试、不上报），导致任务静默卡死。防抖窗口只应该
+          // 用于抑制重复 UI 提示，不能挡住 bumpRetry/用尽判断/下一次重试这条主链路。
           const nudgeKey = `leader-empty:${sessionId}`;
-          const nowTs = Date.now();
-          const prev = handledActionsRef.current[nudgeKey] || 0;
-          if (nowTs - prev > 5000) {
-            handledActionsRef.current[nudgeKey] = nowTs;
-            const attempts = bumpRetry(`format:${sessionId}:${agentId}:empty`);
-            if (attempts > MAX_AUTO_RETRY) {
-              updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: m.content || "（模型连续未输出有效 JSON，已停止自动重试）", rawContent: content }));
-              postRetryExhausted(sessionId, agentId, "指挥官持续无可见 JSON 回复");
-            } else {
-              updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: `（模型未输出可见JSON回复，正在自动重试格式... 第 ${attempts}/${MAX_AUTO_RETRY} 次）`, rawContent: content }));
-              void startAgentRun(sessionId, agentId, `[FORMAT_RETRY]\n你刚才没有输出可见的最终 JSON。请把刚才的答案用且仅用一个 JSON 对象重新输出，例如：{"action":"summary","content":"你的答案"}。不要输出 Markdown/纯文本。`, { silentUser: true });
-            }
+          handledActionsRef.current[nudgeKey] = Date.now();
+          const attempts = bumpRetry(`format:${sessionId}:${agentId}:empty`);
+          if (attempts > MAX_AUTO_RETRY) {
+            updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: m.content || "（模型连续未输出有效 JSON，已停止自动重试）", rawContent: content }));
+            postRetryExhausted(sessionId, agentId, "指挥官持续无可见 JSON 回复");
           } else {
-            updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: m.content || "（无可见回复，请重试）", rawContent: content }));
+            updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: `（模型未输出可见JSON回复，正在自动重试格式... 第 ${attempts}/${MAX_AUTO_RETRY} 次）`, rawContent: content }));
+            window.setTimeout(() => {
+              if (!loadingAgentsRef.current[agentId]) void startAgentRun(sessionId, agentId, `[FORMAT_RETRY]\n你刚才没有输出可见的最终 JSON。请把刚才的答案用且仅用一个 JSON 对象重新输出，例如：{"action":"summary","content":"你的答案"}。不要输出 Markdown/纯文本。`, { silentUser: true });
+            }, withJitter(600));
           }
         }
       } else if (agent?.role === "worker") {
         const fallback = trimmed || "";
         if (!fallback) {
+          // 同上：去掉时间窗口网关，避免两次空回复间隔很短时第二次被直接吞掉、
+          // 既不计数也不转交也不重试，任务就此静默卡死。
           const nudgeKey = `worker-empty:${sessionId}:${agentId}`;
-          const nowTs = Date.now();
-          const prev = handledActionsRef.current[nudgeKey] || 0;
-          if (nowTs - prev > 8000) {
-            handledActionsRef.current[nudgeKey] = nowTs;
-            const attempts = bumpRetry(`format:${sessionId}:${agentId}:empty`);
-            if (attempts > MAX_AUTO_RETRY) {
-              updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: m.content || "（模型连续未输出有效 JSON，已停止自动重试）", rawContent: content }));
-              postRetryExhausted(sessionId, agentId, `${agent?.name || agentId} 持续无可见 JSON 回复`);
-              void startAgentRun(sessionId, "leader", `[AGENT_REPORT]\nfrom: ${agent?.name || agentId} (${agentId})\nreport:\n该 Worker 连续 ${MAX_AUTO_RETRY} 次无有效 JSON 回复，自动重试已停止。请换一个可用 Agent 或重新规划下一步。`, { silentUser: true });
+          handledActionsRef.current[nudgeKey] = Date.now();
+          const attempts = bumpRetry(`format:${sessionId}:${agentId}:empty`);
+          if (attempts > MAX_AUTO_RETRY) {
+            updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: m.content || "（模型连续未输出有效 JSON，已停止自动重试）", rawContent: content }));
+            postRetryExhausted(sessionId, agentId, `${agent?.name || agentId} 持续无可见 JSON 回复`);
+            void startAgentRun(sessionId, "leader", `[AGENT_REPORT]\nfrom: ${agent?.name || agentId} (${agentId})\nreport:\n该 Worker 连续 ${MAX_AUTO_RETRY} 次无有效 JSON 回复，自动重试已停止。请换一个可用 Agent 或重新规划下一步。`, { silentUser: true });
+            return;
+          }
+          if (attempts >= 2) {
+            const others = agentsRef.current.filter((a: any) => a.role === "worker" && a.id !== agentId && isAgentIdle(sessionId, a.id) && a.apiKey.trim());
+            if (others.length) {
+              const target = others[0];
+              postGroup(sessionId, "system", `${agent?.name || agentId} 连续产生无效回复，系统自动交接给 ${target.name}（第 ${attempts}/${MAX_AUTO_RETRY} 次）。`, "notice");
+              void startAgentRun(sessionId, target.id, `[TASK_HANDOFF]\n原 Agent (${agent?.name || agentId}) 连续空回复卡死，请你接手。\n请查阅群聊或情报池，继续推进当前任务。`, { silentUser: true });
               return;
             }
-            if (attempts >= 2) {
-              const others = agentsRef.current.filter((a: any) => a.role === "worker" && a.id !== agentId && isAgentIdle(sessionId, a.id) && a.apiKey.trim());
-              if (others.length) {
-                const target = others[0];
-                postGroup(sessionId, "system", `${agent?.name || agentId} 连续产生无效回复，系统自动交接给 ${target.name}（第 ${attempts}/${MAX_AUTO_RETRY} 次）。`, "notice");
-                void startAgentRun(sessionId, target.id, `[TASK_HANDOFF]\n原 Agent (${agent?.name || agentId}) 连续空回复卡死，请你接手。\n请查阅群聊或情报池，继续推进当前任务。`, { silentUser: true });
-                return;
-              }
-            }
-            const lastTool = [...(getSession(sessionId)?.chats?.[agentId] || [])].reverse().find((m: any) => m.kind === "tool")?.content || "";
-            const toolHint = lastTool ? `\n最近工具输出（节选）：\n${lastTool.slice(-1200)}` : "";
-            updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: `（模型未输出可见JSON回复，正在自动重试... 第 ${attempts}/${MAX_AUTO_RETRY} 次）`, rawContent: content }));
-            void startAgentRun(sessionId, agentId, `[FORMAT_RETRY]\n你刚才没有输出可见的最终 JSON。请根据当前任务和最近工具结果继续执行，不要停。${toolHint}\n\n只输出一个 JSON 对象：\n- 继续执行命令：{"action":"run_shell","command":"..."}\n- 完成汇报：{"action":"report","content":"..."}\n- 缺工具：{"action":"request_install","tool":"...","reason":"...","command":"..."}\n不要输出 Markdown/纯文本。`, { silentUser: true });
-          } else {
-            updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: m.content || "（无可见回复，正在等待自动重试...）", rawContent: content }));
           }
+          const lastTool = [...(getSession(sessionId)?.chats?.[agentId] || [])].reverse().find((m: any) => m.kind === "tool")?.content || "";
+          const toolHint = lastTool ? `\n最近工具输出（节选）：\n${lastTool.slice(-1200)}` : "";
+          updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: `（模型未输出可见JSON回复，正在自动重试... 第 ${attempts}/${MAX_AUTO_RETRY} 次）`, rawContent: content }));
+          window.setTimeout(() => {
+            if (!loadingAgentsRef.current[agentId]) void startAgentRun(sessionId, agentId, `[FORMAT_RETRY]\n你刚才没有输出可见的最终 JSON。请根据当前任务和最近工具结果继续执行，不要停。${toolHint}\n\n只输出一个 JSON 对象：\n- 继续执行命令：{"action":"run_shell","command":"..."}\n- 完成汇报：{"action":"report","content":"..."}\n- 缺工具：{"action":"request_install","tool":"...","reason":"...","command":"..."}\n不要输出 Markdown/纯文本。`, { silentUser: true });
+          }, withJitter(600));
           return;
         }
         // 非空但不是合法 JSON：常见于模型把中文写进 json 代码块，或只写了“我来领取任务”。

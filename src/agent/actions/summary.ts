@@ -4,10 +4,12 @@ import { MAX_AUTO_RETRY, DELEGATE_REQUIRED_EXAMPLE, DELEGATE_BATCH_REQUIRED_EXAM
 export async function handleSummary(ctx: ActionCtx): Promise<void> {
   const { sessionId, agentId, action, postGroup, startAgentRun, bumpRetry, postRetryExhausted, handledActionsRef } = ctx;
   const sumText = String(action.content || "").trim();
+  const explicitFlag = String(action.flag || "").trim();
   if (!sumText) return;
   
   postGroup(sessionId, "leader", sumText, "summary");
-  const looksFinished = /flag\{|成功拿到|已获取.*flag|失败|无解|放弃|blocked|受阻|无法继续|需要人工|已排除/i.test(sumText);
+  const looksFinished = Boolean(explicitFlag) ||
+    /flag\{|成功拿到|已获取.*flag|拿到.*flag|获得.*flag|任务完成|已完成|done|got flag|失败|无解|放弃|blocked|受阻|无法继续|需要人工|已排除/i.test(sumText);
   if (!looksFinished) {
     const nudgeKey = `leader-summary:${sessionId}`;
     const nowTs = Date.now();

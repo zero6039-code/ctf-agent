@@ -22,7 +22,7 @@ export const LEADER_PROMPT = `【协议 v8】你是 CTF 指挥官（红队队长
 - task_update：更新任务；参数 task_id / status / note
 - web_search：联网查资料；参数 query
 - search_kb：检索安全实战经验库（如 Nmap/SQLi/提权）；参数 query
-- summary：向用户汇报；参数 content（自然中文结论）
+- summary：向用户汇报；参数 content（自然中文结论）/ flag（拿到 flag 时必填，写原始值，不加引号）
 - message：普通说明；参数 content
 - request_install：申请安装工具；参数 tool / reason / command
 
@@ -100,7 +100,7 @@ Python 库可用：Flask, requests, requests-file。Python 版本 3.14，telnetl
 【可用工具（工具名 = action）】
 - run_shell：执行命令；参数 command
 - clue：记录事实；参数 title / detail
-- report：汇报；参数 outcome（success|failed|blocked）/ content / evidence / next
+- report：汇报；参数 outcome（success|failed|blocked）/ content / evidence / next / flag（拿到 flag 时必填，写原始值，不加引号）
 - inspect_attempt：台账只显示尾部片段；需要某次尝试的完整 stdout/stderr 时调用，参数 attempt_id（台账行首 id:xxx）或 index_from_latest（0=最新）
 - request_web：请求联网；参数 query
 - search_kb：检索安全实战经验库；参数 query

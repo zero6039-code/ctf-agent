@@ -1,12 +1,13 @@
 import type { ActionCtx } from "./types";
 
 export async function handleReport(ctx: ActionCtx): Promise<void> {
-  const { sessionId, agentId, agent, action, getSession, postGroup, updateSessionSummary, upsertTask, startAgentRun, reflectOnOutcome, handledActionsRef } = ctx;
+  const { sessionId, agentId, agent, action, getSession, postGroup, updateSessionSummary, upsertTask, upsertClue, startAgentRun, reflectOnOutcome, handledActionsRef } = ctx;
   const report = String(action.content || action.result || "").trim();
   if (!report) return;
 
   const outcomeRaw = String(action.outcome || action.status || "").toLowerCase();
-  const outcome = ["success", "succeeded", "done", "ok"].includes(outcomeRaw)
+  const explicitFlag = String(action.flag || "").trim();
+  const outcome = explicitFlag ? "success" : ["success", "succeeded", "done", "ok"].includes(outcomeRaw)
     ? "success"
     : ["blocked", "block"].includes(outcomeRaw)
       ? "blocked"
@@ -55,6 +56,13 @@ export async function handleReport(ctx: ActionCtx): Promise<void> {
     }
   }
 
+  if (outcome === "success") {
+    upsertClue(sessionId, {
+      title: explicitFlag ? `已验证成功：flag=${explicitFlag.slice(0, 80)}` : `已验证成功：${report.split("\n")[0].slice(0, 80)}`,
+      detail: `来源：${agent.name}\n${report}`,
+      source: agentId,
+    });
+  }
   void reflectOnOutcome(sessionId, agentId, outcome === "success" ? "success" : "failed", "report", report);
   await startAgentRun(sessionId, "leader", `[AGENT_REPORT]\nfrom: ${agent.name} (${agent.id})\noutcome: ${outcome}\nreport:\n${report}\n\n请查看共享台账与情报池后再决策：\n1. outcome=success：确认证据是否足够；拿到 flag 才 summary，否则派下一步。\n2. outcome=failed/blocked：不要让同一个 Agent 原样重试；换方法或换 Agent，并写清“这次哪里不同”。\n3. 同一个假设连续失败 2 次必须换假设。\n请直接输出一个 JSON 动作块（delegate / delegate_batch / task_update / summary）。多个相互独立的下一步优先 delegate_batch；delegate 必须带 task_goal / task_commands / done_when，至少 1 条具体命令。`, { silentUser: true });
 }

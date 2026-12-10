@@ -145,7 +145,7 @@ export const LEADER_TOOLS: AgentToolDef[] = [
   }, ["task_id", "status", "note"]),
   fnTool("search_kb", "检索安全实战经验库，获取最佳实践。", { query: S("搜索关键词，如 Nmap, SQLi, 提权") }, ["query"]),
   fnTool("web_search", "联网查公开资料/文档；禁止直接搜靶机 flag。", { query: S() }, ["query"]),
-  fnTool("summary", "向用户输出最终或阶段性中文结论。", { content: S("自然中文结论") }, ["content"]),
+  fnTool("summary", "向用户输出最终或阶段性中文结论。", { content: S("自然中文结论"), flag: S("拿到 flag 时填原始值（不加引号/多余文字），非必填") }, ["content"]),
   fnTool("message", "普通说明或群聊沟通。", { content: S() }, ["content"]),
   fnTool("request_install", "申请安装缺失工具；系统会向用户弹确认。", {
     tool: S(), reason: S(), command: S(),
@@ -163,6 +163,7 @@ export const WORKER_TOOLS: AgentToolDef[] = [
   fnTool("report", "向指挥官汇报结果；只有拿到证据才用 success。", {
     outcome: { type: "string", enum: ["success", "failed", "blocked"] },
     content: S(), evidence: S(), next: S(),
+    flag: S("拿到 flag 时填原始值（不加引号/多余文字），非必填"),
   }, ["outcome", "content", "evidence", "next"]),
   fnTool("request_web", "请求指挥官联网搜索。", { query: S() }, ["query"]),
   fnTool("request_install", "申请安装缺失工具。", {

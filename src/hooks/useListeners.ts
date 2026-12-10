@@ -2,13 +2,14 @@ import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { buildFailureHint } from "../utils/command";
 import { learnRateLimit } from "../utils/keyPool";
+import { STALL_REFLECT_AFTER_ROUNDS } from "../agent/constants";
 
 export function useListeners(props: any) {
   const {
     setSessions, setLoadingAgents, activeSessionIdRef, latestAgentTextRef, cancelledAgentsRef,
     updateLastAssistantMessage, postGroup, handleCompletedAgentMessageRef, setSandboxBusyFor,
     getSession, getAgent, extractCluesFromLog, upsertClue, upsertAttempt, execModeRef,
-    consecutiveFailuresRef, startAgentRun, retryCountsRef
+    consecutiveFailuresRef, startAgentRun, retryCountsRef, reflectOnOutcome
   } = props;
 
   const MAX_TOOL_FAIL_NUDGE = 6;
@@ -178,8 +179,27 @@ export function useListeners(props: any) {
               command: executedCmdForLedger,
               exitCode: Number.isFinite(exitNum) ? exitNum : null,
               ok: !failed,
-              output: clipped.slice(-2000),
+              output: clipped.slice(-65536),
             });
+          }
+
+          // 中途无进展复盘：本次 attempt + 同 agent 最近 N-1 条全失败且都晚于最后 clue。
+          // 用本次状态模拟，规避 setSessions 异步导致读旧数据。
+          if (reflectOnOutcome) {
+            const sess = getSession(session_id);
+            if (sess) {
+              const lastClueAt = Math.max(0, ...(sess.clues || []).map((c: any) => c.createdAt || 0));
+              const recent = (sess.attempts || [])
+                .filter((a: any) => a.agentId === agent_id)
+                .slice(0, STALL_REFLECT_AFTER_ROUNDS - 1);
+              const combined = [{ ok: !failed, createdAt: Date.now() }, ...recent];
+              if (
+                combined.length >= STALL_REFLECT_AFTER_ROUNDS &&
+                combined.every((a: any) => !a.ok && (a.createdAt || 0) > lastClueAt)
+              ) {
+                void reflectOnOutcome(session_id, agent_id, "failed", "stall-no-progress");
+              }
+            }
           }
 
           const failHint = failed ? buildFailureHint(clipped, executedCmdForLedger, execModeRef.current) : "";

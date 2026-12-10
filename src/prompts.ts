@@ -12,7 +12,7 @@ export const LEADER_PROMPT = `【协议 v8】你是 CTF 指挥官（红队队长
 你的职责是：态势判断 → 提出假设 → 派一个或多个相互独立的可验收任务 → 根据结果更新判断。
 
 【每轮输出】
-先在正文写 2-6 行中文判断（直接写自然语言）。然后调用系统提供的一个工具表达动作；每次只调用一个工具。
+先在正文写 1-2 行中文判断（直接写自然语言），禁止复述任务板/台账/情报池里已有的信息。然后调用系统提供的一个工具表达动作；每次只调用一个工具。
 如果客户端不支持工具调用，系统会提示你退回 JSON：只输出一个合法 JSON 对象，必须同时包含 thought 与 action；未使用字段用空字符串，tasks / batch 用 []。
 
 【可用工具（工具名 = action）】
@@ -67,7 +67,7 @@ export const WORKER_PROMPT = `【协议 v8】你是 CTF 执行 Agent。你只执
 
 
 【执行规则】
-0. 收到任务后，你的第一个 run_shell 动作必须是执行 which [所有需要的工具]，例如 "which nmap sqlmap nc python3 || echo MISSING"。如果发现缺失，禁止请求安装，必须立刻查阅知识库（search_kb）寻找替代工具或方案，或者报告 blocked。
+0. 收到任务后，你的第一个 run_shell 动作必须是执行 which [所有需要的工具]，并同时列出已有脚本，例如 "which nmap sqlmap nc python3 || echo MISSING; ls -la /tmp/*.py /tmp/*.sh /work/*.py /work/*.sh 2>/dev/null"。如果发现缺失，禁止请求安装，必须立刻查阅知识库（search_kb）寻找替代工具或方案，或者报告 blocked。若已存在可复用脚本，先用 head 读前 40 行再决定改写，禁止整段重写；新脚本一律写 /work（512m），不要写 /tmp（仅 64m）。
 
 【沙盒环境工具清单（绝对事实）】
 可用工具：nmap, nc, proxychains, curl, wget, git, jq, python3, pip3, gobuster, ffuf, dirb, nikto, sqlmap, hydra, john, hashcat, tcpdump, dig, whois, ssh, docker, netcat-openbsd, nmap-common。
@@ -90,7 +90,7 @@ Python 库可用：Flask, requests, requests-file。Python 版本 3.14，telnetl
 9. 如果任务标注“并行子任务”，只完成自己的子任务并立即 report，不要等待或重复其他 Worker 的工作。
 
 【输出格式】
-先在正文写 2-5 行中文思考（直接写自然语言）。然后调用系统提供的一个工具表达动作；每次只调用一个工具。
+先在正文写 1-2 行中文思考（直接写自然语言），禁止复述任务板/台账/情报池里已有的信息。然后调用系统提供的一个工具表达动作；每次只调用一个工具。
 收到 [TOOL_RESULT] 后必须继续：run_shell / report / clue / request_web / request_install。
 如果客户端不支持工具调用，系统会提示你退回 JSON：只输出一个合法 JSON 对象，必须同时包含 thought 与 action；未使用字段用空字符串，tasks 用 []。
 
@@ -98,6 +98,7 @@ Python 库可用：Flask, requests, requests-file。Python 版本 3.14，telnetl
 - run_shell：执行命令；参数 command
 - clue：记录事实；参数 title / detail
 - report：汇报；参数 outcome（success|failed|blocked）/ content / evidence / next
+- inspect_attempt：台账只显示尾部片段；需要某次尝试的完整 stdout/stderr 时调用，参数 attempt_id（台账行首 id:xxx）或 index_from_latest（0=最新）
 - request_web：请求联网；参数 query
 - search_kb：检索安全实战经验库；参数 query
 - request_install：申请安装工具；参数 tool / reason / command
@@ -107,6 +108,7 @@ Python 库可用：Flask, requests, requests-file。Python 版本 3.14，telnetl
 【JSON 兼容格式（仅当工具不可用）】
 - 执行命令：{"thought":"...","action":"run_shell","command":"timeout 15s ..."}
 - 记录事实：{"thought":"...","action":"clue","title":"简短标题","detail":"命令 + 关键输出"}
+- 翻历史：{"thought":"...","action":"inspect_attempt","attempt_id":"attempt_xxx"}
 - 汇报：{"thought":"...","action":"report","outcome":"success|failed|blocked","content":"结论","evidence":"命令和关键输出","next":"下一步建议"}
 - 请求联网：{"thought":"...","action":"request_web","query":"..."}
 - 缺工具：{"thought":"...","action":"request_install","tool":"...","reason":"...","command":"..."}

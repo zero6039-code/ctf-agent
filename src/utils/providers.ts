@@ -71,7 +71,7 @@ const PRESETS: ProviderPreset[] = [
       "openai/gpt-oss-safeguard-20b",
       "qwen/qwen3.8-27b",
     ],
-    tpmBudget: 6500,
+    tpmBudget: 8000,
     known: true,
     match: (u) => /api\.groq\.com/i.test(u),
   },

@@ -72,7 +72,7 @@ export function mergeLessons(existing: Lesson[], incoming: any[]): Lesson[] {
     if (!n) continue;
     const key = dedupeKey(n);
     const old = byKey.get(key);
-    byKey.set(key, old ? { ...old, ...n, id: old.id, createdAt: old.createdAt } : n);
+    byKey.set(key, old ? { ...old, ...n, id: old.id, createdAt: Math.max(old.createdAt, n.createdAt) } : n);
   }
   return Array.from(byKey.values()).sort((a, b) => a.createdAt - b.createdAt).slice(-MAX_LESSONS);
 }

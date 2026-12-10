@@ -2,6 +2,19 @@ import type { Session, TaskItem, ClueItem, AttemptItem } from "../types";
 import { nowId } from "../utils/id";
 import { applyTaskPatch, normalizeTaskStatus } from "../utils/tasks";
 
+// 保留 done 任务（供去重/回溯），总量封顶；超出时优先丢弃最老的 done。
+function capTasks(tasks: TaskItem[], cap = 80): TaskItem[] {
+  if (tasks.length <= cap) return tasks;
+  const done = tasks.filter(t => t.status === "done");
+  const active = tasks.length - done.length;
+  const drop = done.length - Math.max(0, cap - active);
+  if (drop <= 0) return tasks;
+  const dropIds = new Set(
+    [...done].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0)).slice(0, drop).map(t => t.id)
+  );
+  return tasks.filter(t => !dropIds.has(t.id));
+}
+
 export function useTasksAndClues(
   setSessions: (updater: React.SetStateAction<Session[]>) => void
 ) {
@@ -18,11 +31,11 @@ export function useTasksAndClues(
       const now = Date.now();
       if (task.id) {
         const idx = tasks.findIndex(t => t.id === task.id);
-        if (idx >= 0) { tasks[idx] = applyTaskPatch(tasks[idx], task, now); return tasks.filter(t => t.status !== "done"); }
+        if (idx >= 0) { tasks[idx] = applyTaskPatch(tasks[idx], task, now); return capTasks(tasks); }
       }
       const id = task.id || nowId("task");
       tasks.unshift({ id, title: task.title || "未命名任务", status: normalizeTaskStatus(task.status), assignee: task.assignee, notes: task.notes, createdAt: now, updatedAt: now });
-      return tasks.filter(t => t.status !== "done");
+      return capTasks(tasks);
     });
   };
 
@@ -38,7 +51,7 @@ export function useTasksAndClues(
         (a.exitCode ?? null) === (attempt.exitCode ?? null)
       );
       if (idx >= 0) attempts.splice(idx, 1);
-      attempts.unshift({ id: nowId("attempt"), createdAt: Date.now(), ...attempt, command: String(attempt.command || ""), output: String(attempt.output || "").slice(-2000) });
+      attempts.unshift({ id: nowId("attempt"), createdAt: Date.now(), ...attempt, command: String(attempt.command || ""), output: String(attempt.output || "").slice(-65536) });
       return { ...s, attempts: attempts.slice(0, 60) };
     }));
   };

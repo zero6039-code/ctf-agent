@@ -366,5 +366,5 @@ export function useAgentRunner(props: any) {
     }
   };
 
-  return { startAgentRun, handleCompletedAgentMessage, compactSummary };
+  return { startAgentRun, handleCompletedAgentMessage, compactSummary, reflectOnOutcome };
 }

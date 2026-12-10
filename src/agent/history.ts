@@ -2,6 +2,7 @@ import type { Session, Agent } from "../types";
 import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
 import { historyLimit, TASK_LIMIT, CLUE_LIMIT, ATTEMPT_LIMIT, REFLECT_LESSON_LIMIT } from "./constants";
 import { extractKeywords, getLessonsSync, matchLessons, formatLessonsForPrompt } from "../utils/lessons";
+import { estimateTokens } from "../utils/keyPool";
 
 function buildHistoryParts(
   sessionId: string,
@@ -29,23 +30,51 @@ function buildHistoryParts(
   push("system", prompt);
   const summary = ((session.summaries || {})[agentId] || "").trim();
   if (summary) push("system", `会话压缩记忆（仅供参考，若与最新用户指令冲突以最新为准）：\n${summary}`);
-  const tasks = (session.tasks || []).slice(0, TASK_LIMIT);
+  // 显式排序：未完成优先；同状态内 updatedAt 倒序。不依赖数组插入顺序。
+  const tasks = [...(session.tasks || [])]
+    .sort((a: any, b: any) => {
+      const ad = a.status === "done" ? 1 : 0;
+      const bd = b.status === "done" ? 1 : 0;
+      if (ad !== bd) return ad - bd;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    })
+    .slice(0, TASK_LIMIT);
   if (tasks.length) {
     const taskText = tasks.map((t: any) => `- [${t.status}] ${String(t.title || "").slice(0, 50)}${t.assignee ? ` (@${t.assignee})` : ""}${t.notes ? ` // ${String(t.notes).slice(0, 80)}` : ""} (id:${t.id})`).join("\n");
     push("system", `【任务板】\n${taskText}`);
   }
-  const attempts = (session.attempts || []).slice(0, ATTEMPT_LIMIT);
-  if (attempts.length) {
-    const attemptText = attempts.map((a: any) => {
-      const tail = String(a.output || "").replace(/\s+/g, " ").slice(-120);
-      return `- ${a.ok ? "✅" : "❌"} @${a.agentId} exit=${a.exitCode ?? "?"} cmd=${String(a.command || "").slice(0, 120)} :: ${tail}`;
-    }).join("\n");
-    push("system", `【共享作战台账】（真实执行过的命令；禁止原样重复失败命令）\n${attemptText}`);
+  // 条数硬上限 + token 预算双截断：从最新开始累积，超预算即停。
+  const ATTEMPT_TOKEN_BUDGET = 1200;
+  const attemptLines: string[] = [];
+  let attemptTokens = 0;
+  for (const a of (session.attempts || []).slice(0, ATTEMPT_LIMIT)) {
+    const out = String(a.output || "").replace(/\s+/g, " ");
+    const tail = a.ok
+      ? out.slice(-150)
+      : (out.length > 440 ? `${out.slice(0, 220)} …[中间省略]… ${out.slice(-220)}` : out);
+    const line = `- (id:${a.id}) ${a.ok ? "✅" : "❌"} @${a.agentId} exit=${a.exitCode ?? "?"} cmd=${String(a.command || "").slice(0, 160)} :: ${tail}`;
+    const t = estimateTokens(line) + 1;
+    if (attemptLines.length > 0 && attemptTokens + t > ATTEMPT_TOKEN_BUDGET) break;
+    attemptLines.push(line);
+    attemptTokens += t;
   }
-  const clues = (session.clues || []).slice(-CLUE_LIMIT);
-  if (clues.length) {
-    const clueText = clues.map((c: any) => `- 【${String(c.title || "").slice(0, 40)}】(来自: ${c.source}): ${String(c.detail || "").slice(0, 160)}`).join("\n");
-    push("system", `【共享情报池】（已确认事实，优先基于它行动，不要重复探测同一事实）\n${clueText}`);
+  if (attemptLines.length) {
+    push("system", `【共享作战台账】（真实执行过的命令；禁止原样重复失败命令）\n${attemptLines.join("\n")}`);
+  }
+  // 修复：clues 由 unshift 存储（最新在头部），原 slice(-N) 取到的是最旧 N 条。
+  // 改为取最新 + token 预算截断。
+  const CLUE_TOKEN_BUDGET = 600;
+  const clueLines: string[] = [];
+  let clueTokens = 0;
+  for (const c of (session.clues || []).slice(0, CLUE_LIMIT)) {
+    const line = `- 【${String(c.title || "").slice(0, 40)}】(来自: ${c.source}): ${String(c.detail || "").slice(0, 160)}`;
+    const t = estimateTokens(line) + 1;
+    if (clueLines.length > 0 && clueTokens + t > CLUE_TOKEN_BUDGET) break;
+    clueLines.push(line);
+    clueTokens += t;
+  }
+  if (clueLines.length) {
+    push("system", `【共享情报池】（已确认事实，优先基于它行动，不要重复探测同一事实）\n${clueLines.join("\n")}`);
   }
   const lessonKeywords = extractKeywords([
     extraUserText || "",

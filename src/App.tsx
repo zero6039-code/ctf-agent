@@ -168,7 +168,7 @@ function App() {
     startAgentRun: (...args: any[]) => agentRunnerRef.current.startAgentRun(...args)
   });
 
-  const { startAgentRun, handleCompletedAgentMessage, compactSummary } = useAgentRunner({
+  const { startAgentRun, handleCompletedAgentMessage, compactSummary, reflectOnOutcome } = useAgentRunner({
     agentsRef, loadingAgents, setLoadingAgents, loadingAgentsRef, getAgent,
     sessions, setSessions, activeSessionId, setActiveSessionId, getSession,
     appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary, setSessionSummary, postGroup,
@@ -202,7 +202,7 @@ function App() {
     setSessions, setLoadingAgents, activeSessionIdRef, latestAgentTextRef, cancelledAgentsRef,
     updateLastAssistantMessage, postGroup, handleCompletedAgentMessageRef, setSandboxBusyFor,
     isSandboxBusy, getSession, getAgent, extractCluesFromLog, upsertClue, upsertAttempt, execModeRef,
-    consecutiveFailuresRef, agentsRef, loadingAgentsRef, startAgentRun, retryCountsRef
+    consecutiveFailuresRef, agentsRef, loadingAgentsRef, startAgentRun, retryCountsRef, reflectOnOutcome
   });
 
   const isCurrentLoading = loadingAgents[activeTab] || false;

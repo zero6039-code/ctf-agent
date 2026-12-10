@@ -144,7 +144,7 @@ export function createBackgroundTasks(deps: BgDeps) {
     const taskText = tasks.map((t: any) => `- [${t.status}] ${String(t.title || "").slice(0, 80)} // ${String(t.notes || "").slice(0, 120)}`).join("\n");
     const attempts = (session.attempts || []).filter((a: any) => a.agentId === agentId).slice(0, 8)
       .map((a: any) => `- ${a.ok ? "OK" : "FAIL"} exit=${a.exitCode ?? "?"} cmd=${String(a.command || "").slice(0, 160)} :: ${String(a.output || "").replace(/\s+/g, " ").slice(-180)}`).join("\n");
-    const clues = (session.clues || []).slice(-8)
+    const clues = (session.clues || []).slice(0, 8)
       .map((c: any) => `- ${String(c.title || "").slice(0, 50)}: ${String(c.detail || "").slice(0, 140)}`).join("\n");
     const chats = (session.chats[agentId] || []).filter((m: any) => m.kind !== "tool" && String(m.content || "").trim()).slice(-8)
       .map((m: any) => `${m.role}: ${String(m.content).replace(/\s+/g, " ").slice(0, 300)}`).join("\n");
@@ -157,7 +157,7 @@ export function createBackgroundTasks(deps: BgDeps) {
       clues ? `【情报】\n${clues}` : "",
       chats ? `【最近对话】\n${chats}` : "",
     ].filter(Boolean).join("\n\n");
-    return body.slice(-6000);
+    return body.length > 6000 ? body.slice(0, 3000) + "\n...[中间省略]...\n" + body.slice(-3000) : body;
   };
 
   const reflectOnOutcome = async (sessionId: string, agentId: string, outcome: "success" | "failed", trigger: string, report?: string) => {
@@ -180,7 +180,7 @@ export function createBackgroundTasks(deps: BgDeps) {
     const reserved = estimateTokens(JSON.stringify(messages)) + 320;
     const picked = pickKey(agent.id, agent.baseUrl, reserved, defaultTpmBudget(agent.baseUrl, agent.id));
     if (!picked || picked.waitMs > 0) return;
-    if (!reflectDailyBudget()) return;
+    if (!reflectDailyBudget()) { releaseTokens(agent.id, agent.baseUrl, picked.key, reserved); return; }
     reflectBusyRef.current[key] = true;
     reflectLastAtRef.current[key] = now;
     let model = String(agent.model || "");

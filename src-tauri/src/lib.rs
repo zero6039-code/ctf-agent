@@ -69,7 +69,7 @@ pub fn run() {
             load_app_config,
             save_app_config,
             commands::search::web_search,
-            commands::search_kb::search_kb
+            commands::search_kb::search_kb, commands::search_kb::promote_lesson_to_kb
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

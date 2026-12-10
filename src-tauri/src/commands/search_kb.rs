@@ -38,7 +38,14 @@ fn tokenize(q: &str) -> Vec<String> {
 pub fn search_kb(app: tauri::AppHandle, query: String) -> Result<Vec<KbItem>, String> {
     let path = app.path().resource_dir().unwrap().join("resources/kb.json");
     let data = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let list: Vec<KbItem> = serde_json::from_str(&data).unwrap_or_default();
+    let mut list: Vec<KbItem> = serde_json::from_str(&data).unwrap_or_default();
+    // 合并用户可写 KB（promote_lesson_to_kb 写入）；lesson 来源降权由调用方处理
+    if let Ok(dir) = app.path().app_data_dir() {
+        let up = dir.join("user_kb.json");
+        if let Ok(s) = std::fs::read_to_string(&up) {
+            if let Ok(mut u) = serde_json::from_str::<Vec<KbItem>>(&s) { list.append(&mut u); }
+        }
+    }
 
     let terms = tokenize(&query);
     if terms.is_empty() { return Ok(vec![]); }
@@ -59,4 +66,19 @@ pub fn search_kb(app: tauri::AppHandle, query: String) -> Result<Vec<KbItem>, St
 
     scored.sort_by(|a, b| b.0.cmp(&a.0));
     Ok(scored.into_iter().take(5).map(|(_, item)| item).collect())
+}
+
+#[tauri::command]
+pub fn promote_lesson_to_kb(app: tauri::AppHandle, item: KbItem) -> Result<(), String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("user_kb.json");
+    let mut items: Vec<KbItem> = std::fs::read_to_string(&path).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if !items.iter().any(|x| x.desc == item.desc && x.cat == item.cat) {
+        items.push(item);
+        std::fs::write(&path, serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }

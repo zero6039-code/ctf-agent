@@ -18,6 +18,7 @@ export type ActionCtx = {
   updateTasks: (sid: string, updater: (tasks: any[]) => any[]) => void;
   appendMessage: (sid: string, aid: string, msg: any) => void;
   reflectOnOutcome: (sid: string, aid: string, outcome: "success" | "failed", trigger: string, report?: string) => Promise<void>;
+  setAgentModel?: (agentId: string, model: string) => void;
   bumpRetry: (key: string) => number;
   postRetryExhausted: (sid: string, aid: string | undefined, what: string) => void;
   isAgentIdle: (sid: string, aid: string) => boolean;

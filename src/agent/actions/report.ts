@@ -1,4 +1,5 @@
 import type { ActionCtx } from "./types";
+import { ESCALATE_AFTER_FAILS, ESCALATION_MODELS } from "../constants";
 
 export async function handleReport(ctx: ActionCtx): Promise<void> {
   const { sessionId, agentId, agent, action, getSession, postGroup, updateSessionSummary, upsertTask, upsertClue, startAgentRun, reflectOnOutcome, handledActionsRef } = ctx;
@@ -33,7 +34,27 @@ export async function handleReport(ctx: ActionCtx): Promise<void> {
     } else if (outcome === "failed") {
       const n = (handledActionsRef.current[failKey] || 0) + 1;
       handledActionsRef.current[failKey] = n;
-      if (n >= 5) {
+      
+      if (n === ESCALATE_AFTER_FAILS) {
+
+        const pk = String(agent.baseUrl || "").replace(/\/+$/, "").toLowerCase();
+
+        const escModel = Object.entries(ESCALATION_MODELS).find(([k]) => pk.includes(k))?.[1];
+
+        if (escModel && agent.model !== escModel && ctx.setAgentModel) {
+
+          ctx.setAgentModel(agentId, escModel);
+
+          postGroup(sessionId, "system",
+
+            `⚠️ 任务「${myTask.title}」连续失败 ${n} 次，${agent.name} 已自动升级模型到 ${escModel} 再试一次（升级后剩余 ${5 - n} 次机会）。`,
+
+            "notice", agentId);
+
+        }
+
+      }
+if (n >= 5) {
         upsertTask(sessionId, { id: myTask.id, status: "blocked",
           notes: `连续失败 ${n} 次，已阻断自动重派` });
         postGroup(sessionId, "system",

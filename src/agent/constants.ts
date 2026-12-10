@@ -54,3 +54,9 @@ export const DELEGATE_REQUIRED_EXAMPLE = `{"thought":"...","action":"delegate","
 export const DELEGATE_BATCH_REQUIRED_EXAMPLE = `{"thought":"...","action":"delegate_batch","batch":[{"to":"any","goal":"独立子任务目标（8-400字）","commands":["具体命令1"],"done_when":"可验收的完成条件（8-300字）"}]}`;
 
 export const STALL_REFLECT_AFTER_ROUNDS = 6;
+
+export const ESCALATE_AFTER_FAILS = 3;
+export const ESCALATION_MODELS: Record<string, string> = {
+  "groq.com": "llama-3.3-70b-versatile",
+  "integrate.api.nvidia.com": "nvidia/llama-3.1-nemotron-70b-instruct",
+};

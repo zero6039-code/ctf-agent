@@ -196,6 +196,14 @@ export function createBackgroundTasks(deps: BgDeps) {
       if (items.length) {
         const merged = await recordLessons(items);
         postGroup(sessionId, "system", `🧠 已从本次复盘沉淀 ${items.length} 条经验（经验库累计 ${merged.length} 条），下次类似场景自动参考。`, "notice");
+        // 可复用经验自动升格到可检索 KB（供 search_kb 主动检索）
+        for (const l of merged.slice(-items.length)) {
+          if (l && l.category !== "误区" && String(l.reusablePattern || "").trim()) {
+            void invoke("promote_lesson_to_kb", {
+              item: { id: l.id, cat: l.category, desc: `[lesson] ${l.lesson}`, when: l.whenToUse || l.reusablePattern || "" },
+            }).catch(() => {});
+          }
+        }
       }
       const used = Number(result?.usage?.total_tokens || 0);
       if (used > 0) adjustTokens(agent.id, agent.baseUrl, picked.key, reserved, used);

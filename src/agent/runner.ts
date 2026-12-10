@@ -57,8 +57,8 @@ export function createRunAgentOnce(deps: RunnerDeps) {
     let reservedTokens = 0;
     try {
       const extraHint = agent.role === "leader"
-        ? "\n\n【输出要求】先用正文写 1-2 行中文判断（禁止复述任务板/台账/情报池已有信息），然后调用一个提供的工具表达动作（每次只调一个）。不要把工具参数写成 Markdown 代码块。若客户端不支持工具调用，才退回输出单个 JSON 对象（必须含 thought 和 action）；未使用字段用空字符串，tasks 用 []。"
-        : "\n\n【输出要求】先用正文写 1-2 行中文思考（禁止复述任务板/台账/情报池已有信息），然后调用一个提供的工具表达动作（每次只调一个）。收到 [TOOL_RESULT] 后必须继续：run_shell / report / clue / request_web / request_install。若客户端不支持工具调用，才退回输出单个 JSON 对象（必须含 thought 和 action）；未使用字段用空字符串。";
+        ? "\n\n【输出要求】先做 1-2 行判断（语言自定；禁止复述任务板/台账/情报池已有信息），然后调用一个提供的工具表达动作（每次只调一个）。不要把工具参数写成 Markdown 代码块。若客户端不支持工具调用，才退回输出单个 JSON 对象（必须含 thought 和 action）；未使用字段用空字符串，tasks 用 []。"
+        : "\n\n【输出要求】先做 1-2 行推理（语言自定；禁止复述任务板/台账/情报池已有信息），然后调用一个提供的工具表达动作（每次只调一个）。收到 [TOOL_RESULT] 后必须继续：run_shell / report / clue / request_web / request_install。若客户端不支持工具调用，才退回输出单个 JSON 对象（必须含 thought 和 action）；未使用字段用空字符串。";
       const latestSession = getSession(sessionId) || session;
       const isFirstCall = !(latestSession.chats[agentId] || []).some(
         (m: any) => m.role === "assistant" && (m.content || "").trim(),

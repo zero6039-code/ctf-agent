@@ -23,6 +23,9 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
   const rawItems = Array.isArray(action.batch) ? action.batch : [];
   const items = rawItems.slice(0, MAX_BATCH_TASKS);
   const reserved = new Set<string>();
+  // C：同批次内同 provider 去重（跨批次清空，不永久绑死）
+  const usedProviderIds = new Set<string>();
+  const provKey = (a: any) => String(a?.baseUrl || "").replace(/\/+$/, "").toLowerCase();
   const seenGoals = new Set<string>();
   const seenFps = new Set<string>();
   const assigned: { target: any; spec: any; fp: string | null }[] = [];
@@ -53,7 +56,14 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
     const isAuto = ["any", "*", "auto", "空闲", "随便"].includes(requested.toLowerCase());
     let target: any = null;
     if (isAuto) {
-      target = pickWorker(sessionId, reserved, true);
+      // 优先选本批次未用过的 provider；全撞时回退原逻辑（不漏派）
+      const excluded = new Set(reserved);
+      for (const w of agentsRef.current) {
+        if (w.role !== "worker") continue;
+        const pk = provKey(w);
+        if (pk && usedProviderIds.has(pk)) excluded.add(w.id);
+      }
+      target = pickWorker(sessionId, excluded, true) || pickWorker(sessionId, reserved, true);
     } else {
       const named = getAgent(requested) || agentsRef.current.find((a: any) => a.role === "worker" && a.name === requested);
       if (!named || named.role !== "worker") { skipped.push(`第 ${i + 1} 项：目标 Worker 不存在`); continue; }
@@ -63,6 +73,7 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
     }
     if (!target) { skipped.push(`第 ${i + 1} 项：没有可分配的其他 Worker`); continue; }
     if (reserved.has(target.id)) { skipped.push(`第 ${i + 1} 项：同批次 Worker 冲突`); continue; }
+    { const pk = provKey(target); if (pk) usedProviderIds.add(pk); }
     const fp = taskFingerprint(`${spec.goal} ${spec.commands.join(" ")}`);
     if (fp) {
       if (seenFps.has(fp)) { skipped.push(`第 ${i + 1} 项：同批同指纹 ${fp}`); continue; }

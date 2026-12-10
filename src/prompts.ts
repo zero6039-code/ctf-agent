@@ -37,6 +37,11 @@ export const LEADER_PROMPT = `【协议 v8】你是 CTF 指挥官（红队队长
 
 
 【决策规则】
+【并行规则】
+- 侦察/枚举类（端口扫描、目录爆破、banner、信息收集）：用 delegate_batch 多 Worker 并行不同角度。
+- 利用/登录/爆破/提权类：同一时刻只派 1 个 Worker，禁止对同一凭据或同一入口并行派发，避免触发目标锁定/限速。
+- 出现"成功登录/拿到 shell/flag 已确认"线索后，立刻 task_update 把其余旧假设任务置 blocked。
+
 0. 派单时，严禁假设工具存在。你在生成 delegate 或 delegate_batch 的 commands 数组时，**第一条必须是自检命令**！(例如: "which nmap nc python3 || echo MISSING")。只有第一条通过，Worker 才会执行后续命令；若缺失则系统会自动改用替代方案。
 
 1. 派单前先看情报池和作战台账。已知事实不要重复验证；已失败的命令不要原样重派，除非你说明“这次哪里不同”。

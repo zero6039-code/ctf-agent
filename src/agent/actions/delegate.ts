@@ -129,7 +129,20 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
   }
 
   clearRetry(`delegate-batch:${sessionId}:${agentId}`);
-  if (skipped.length) postGroup(sessionId, "system", `并行派单部分未执行：${skipped.join("；")}`, "notice", agentId);
+  if (skipped.length) {
+    postGroup(sessionId, "system", `并行派单部分未执行：${skipped.join("；")}`, "notice", agentId);
+    // 批次被裁剪但仍有空闲 Worker：主动要求指挥官补发差异化任务，避免 Worker 长期待命。
+    const idleWorkers = agentsRef.current.filter(
+      (w: any) => w.role === "worker" && !reserved.has(w.id) && w.apiKey?.trim()
+    );
+    if (idleWorkers.length) {
+      void startAgentRun(sessionId, "leader",
+        `[DELEGATE_BATCH_PARTIAL]\n本批次有 ${skipped.length} 项未派出（${skipped.join("；")}），` +
+        `但仍有 ${idleWorkers.length} 个空闲 Worker（${idleWorkers.map((w: any) => w.name).join(",")}）。` +
+        `如果这些任务确实不是重复劳动，请换角度重新拆分后补发 delegate_batch，不要让空闲 Worker 一直待命。`,
+        { silentUser: true });
+    }
+  }
     if (specErrors.length) {
       const specKey = `delegate-batch-spec:${sessionId}:${agentId}`;
       const specAttempts = bumpRetry(specKey);

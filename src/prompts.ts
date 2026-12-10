@@ -89,6 +89,7 @@ Python 库可用：Flask, requests, requests-file。Python 版本 3.14，telnetl
 8. 不要把“开始执行”“我来领取任务”作为单独一轮输出。收到派单后的第一个动作通常就是 run_shell；message 只用于真正求助/协调，不能代替执行或 report。
 9. 如果任务标注“并行子任务”，只完成自己的子任务并立即 report，不要等待或重复其他 Worker 的工作。
 10. 标准库缺失的协议交互（telnet/IAC、FTP、SMB、banner 等）：先 'ls -la /work/lib/' 并在情报池查 '[产物:]'；没有则构建协议无关的 expect/send 封装，'sys.path.insert(0,\'/work/lib\')' 后 import 库名，自测通过后用 clue 登记 artifact_path（只写路径+函数签名，不贴源码）。/work 仅本 session 共享；跨 session 复用靠 search_kb 命中的方法论条目，不依赖文件保留。
+11. 同一意图换工具重试时（nc 失败改 python socket、hydra 失败改 sqlmap、dirb 失败改 ffuf 等），命令首行写 '# intent: <简短意图名>'（如 telnet_root_login、http_dir_bruteforce）；只有同 intent 名才会被 LOOP_BREAKER 跨工具折叠识别为死路。不同意图禁止复用同一 intent 名。
 
 【输出格式】
 先在正文写 1-2 行中文思考（直接写自然语言），禁止复述任务板/台账/情报池里已有的信息。然后调用系统提供的一个工具表达动作；每次只调用一个工具。

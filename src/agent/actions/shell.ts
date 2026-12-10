@@ -17,6 +17,9 @@ function hashCmd(s: string): string {
 
 // 轻量语义指纹：不依赖 crypto，渲染进程可用
 function semanticFingerprint(cmd: string): string {
+  // worker 首行声明 # intent: xxx 时跨工具折叠，供 LOOP_BREAKER 判死路；否则走原字符串指纹。
+  const m = cmd.match(/^\s*#\s*intent:\s*([A-Za-z0-9_.\-]+)/i);
+  if (m) return `intent:${m[1].toLowerCase()}`;
   return cmd
     .replace(/0x[0-9a-f]{2}/gi, "0xHH")
     .replace(/b'[^']*'/g, "b'...'")
@@ -80,17 +83,27 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
       semanticFingerprint(String(a.command || "")) === semFp
     );
   if (semFails.length >= LOOP_BREAKER_THRESHOLD) {
+    // 提取已尝试的工具（去 # intent 注释、路径），帮助 leader 判死路
+    const triedTools = [...new Set(semFails
+      .map((a: any) => String(a.command || "").replace(/^\s*#.*$/gm, "").trim().split(/\s+/)[0] || "")
+      .filter(Boolean)
+      .map((t: string) => t.replace(/^.*\//, "")))].slice(0, 6);
+    const toolLine = triedTools.length ? `已试工具：${triedTools.join(", ")}` : "";
+    const intentHint = semFp.startsWith("intent:") ? `（意图 ${semFp}：Worker 已声明跨工具重试同一意图）` : "";
     const myTask = (getSession(sessionId)?.tasks || []).find(
       (t: any) => t.assignee === agentId && t.status === "in_progress"
     );
     if (myTask) upsertTask(sessionId, { id: myTask.id, status: "blocked",
-      notes: `循环中断：语义指纹连续失败 ${semFails.length} 次` });
+      notes: `循环中断：语义指纹连续失败 ${semFails.length} 次${toolLine ? `（${toolLine}）` : ""}` });
     postGroup(sessionId, "system",
-      `⛔ ${agent.name} 对同一假设连续失败 ${semFails.length} 次（指纹 ${semFp.slice(0, 32)}…），已阻断并置任务 blocked。`,
+      `⛔ ${agent.name} 对同一假设连续失败 ${semFails.length} 次（指纹 ${semFp.slice(0, 32)}…）${intentHint}，已阻断并置任务 blocked。${toolLine ? ` ${toolLine}` : ""}`,
       "error", agentId);
     await startAgentRun(sessionId, "leader",
       `[LOOP_BREAKER] Worker ${agent.name} 同一假设连续失败 ${semFails.length} 次，任务「${myTask?.title || "?"}」已 blocked。\n` +
-      `禁止再派同一 Worker 用相似命令。请二选一：\n1) delegate 给不同 Worker，且 task_goal 写明"与之前方法的具体差异"；\n2) 输出 summary 向用户报告卡点（附最近 3 次失败输出摘要）。`,
+      (toolLine ? `${toolLine}。\n` : "") +
+        (intentHint ? `${intentHint}。\n` : "") +
+        `判断要点：Worker 可能用 nc / python / hydra 等不同工具重做同一意图；先看台账是否真是死路，而不是仅换工具继续。\n` +
+        `禁止再派同一 Worker 用相似命令。请二选一：\n1) delegate 给不同 Worker，且 task_goal 写明"与之前方法的具体差异"；\n2) 输出 summary 向用户报告卡点（附最近 3 次失败输出摘要）。`,
       { silentUser: true });
     return;
   }

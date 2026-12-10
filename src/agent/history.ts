@@ -52,7 +52,7 @@ function buildHistoryParts(
     const tail = a.ok
       ? out.slice(-150)
       : (out.length > 440 ? `${out.slice(0, 220)} …[中间省略]… ${out.slice(-220)}` : out);
-    const line = `- (id:${a.id}) ${a.ok ? "✅" : "❌"} @${a.agentId} exit=${a.exitCode ?? "?"} cmd=${String(a.command || "").slice(0, 160)} :: ${tail}`;
+    const line = `- (id:${a.id}) ${a.ok ? "✅" : "❌"} @${a.agentId} exit=${a.exitCode ?? "?"} cmd=${String(a.command || "").replace(/\s+/g, " ").slice(0, 160)} :: ${tail}`;
     const t = estimateTokens(line) + 1;
     if (attemptLines.length > 0 && attemptTokens + t > ATTEMPT_TOKEN_BUDGET) break;
     attemptLines.push(line);

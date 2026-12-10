@@ -69,7 +69,7 @@ export const WORKER_ACTION_SCHEMA = {
     thought: { type: "string", description: "2-5 行中文思考" },
     action: {
       type: "string",
-      enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task", "search_kb"],
+      enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task", "search_kb", "inspect_attempt"],
     },
     command: { type: "string" },
     title: { type: "string" },
@@ -159,6 +159,7 @@ export const WORKER_TOOLS: AgentToolDef[] = [
     timeout_secs: { type: "number", minimum: 10, maximum: 600, description: "命令整体超时秒数（10-600），默认按命令类型推断；全端口扫描可传 300-600，普通探测 30" },
   }, ["command"]),
   fnTool("clue", "把已确认的事实写入共享情报池。", { title: S(), detail: S("命令 + 关键输出") }, ["title", "detail"]),
+  fnTool("inspect_attempt", "按需拉取台账中某次尝试的完整 stdout/stderr。台账只显示尾部片段；需要完整内容时调用。", { attempt_id: S("台账行的 id；与 index_from_latest 二选一"), index_from_latest: S("0=最新一条，1=次新；与 attempt_id 二选一") }, []),
   fnTool("report", "向指挥官汇报结果；只有拿到证据才用 success。", {
     outcome: { type: "string", enum: ["success", "failed", "blocked"] },
     content: S(), evidence: S(), next: S(),

@@ -12,7 +12,11 @@ export function useSandbox(props: any) {
     try {
       await invoke("sandbox_exec", {
         agentId, sessionId, command, timeoutSecs: timeoutSecs ?? guessTimeout(command),
-        workspaceHostPath: workspaceMountRef.current.enabled && workspaceMountRef.current.hostPath.trim() ? workspaceMountRef.current.hostPath.trim() : null,
+        // enabled=true 时始终透传字符串（含空串），由后端决定默认路径；
+// enabled=false 时传 null，明确走 tmpfs。
+        workspaceHostPath: workspaceMountRef.current.enabled
+          ? workspaceMountRef.current.hostPath.trim()
+          : null,
         allowDelete, execMode: execModeRef.current, dockerNetwork: dockerNetworkRef.current,
         unsandboxedAck: allowUnsandboxedRef?.current === true,
       });
@@ -21,7 +25,7 @@ export function useSandbox(props: any) {
       setLoadingAgents((prev: any) => ({ ...prev, [agentId]: false }));
       const errText = String(error);
       appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", timestamp: Date.now(), content: `❌ 沙盒执行失败: ${errText}\n` });
-      upsertAttempt?.(sessionId, { agentId, command, exitCode: null, ok: false, output: String(errText).slice(-2000) });
+      upsertAttempt?.(sessionId, { agentId, command, exitCode: null, ok: false, output: String(errText).slice(-65536) });
       const hint = buildFailureHint(errText, command, execModeRef.current);
       postGroup(sessionId, "system", `沙盒执行失败（${displayName(agentId)} / ${agentId}）：${errText}\n${hint}`, "error");
       const agent = getAgent(agentId);

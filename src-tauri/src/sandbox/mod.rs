@@ -38,7 +38,28 @@ pub async fn ensure_session_container(
 ) -> Result<String, String> {
     let name = container_name(session_id);
     let network = if docker_network == "host" { "host" } else { "bridge" };
-    let mount = workspace_host_path.map(str::trim).filter(|p| !p.is_empty());
+    // 挂载语义：
+    //   Some(非空路径) → 用户指定路径
+    //   Some("")        → 自动持久路径 $HOME/.ctf-agent/workspaces/<sid>（按 session 隔离）
+    //   None            → 显式禁用，退回 tmpfs（用户主动选择 / 旧配置缺字段）
+    let mount: Option<String> = match workspace_host_path {
+        None => None,
+        Some(p) if !p.trim().is_empty() => Some(p.trim().to_string()),
+        Some(_) => {
+            let home = std::env::var("HOME").ok()
+                .or_else(|| std::env::var("USERPROFILE").ok())
+                .unwrap_or_else(|| "/tmp".to_string());
+            let home_trim = home.trim_end_matches(|c| c == '/' || c == '\\');
+            let default_path = format!(
+                "{}/.ctf-agent/workspaces/{}",
+                home_trim,
+                sanitize_session_id(session_id)
+            );
+            // 目录不存在时预先创建，避免 docker -v 因权限错误失败。
+            let _ = std::fs::create_dir_all(&default_path);
+            Some(default_path)
+        }
+    };
 
     let inspect = run_docker(&[
         "inspect",
@@ -53,7 +74,12 @@ pub async fn ensure_session_container(
         let running = parts.next().unwrap_or("").trim() == "true";
         let readonly = parts.next().unwrap_or("").trim() == "true";
         let cap_add = parts.next().unwrap_or("").to_lowercase();
-        let hardened = readonly && (mount.is_none() || cap_add.contains("dac_override"));
+        // 有 mount 时要求 dac_override（旧的无权限容器会被重建升级）；
+        // 显式 tmpfs（None）视为用户主动选择，不强制重建。
+        let hardened = readonly && match &mount {
+            Some(_) => cap_add.contains("dac_override"),
+            None => true,
+        };
         if !hardened {
             let _ = run_docker(&["rm", "-f", &name]).await?;
         } else {

@@ -1,10 +1,10 @@
 import type { ActionCtx } from "./types";
 
 export async function handleReport(ctx: ActionCtx): Promise<void> {
-  const { sessionId, agentId, agent, action, getSession, postGroup, updateSessionSummary, upsertTask, startAgentRun, reflectOnOutcome } = ctx;
+  const { sessionId, agentId, agent, action, getSession, postGroup, updateSessionSummary, upsertTask, startAgentRun, reflectOnOutcome, handledActionsRef } = ctx;
   const report = String(action.content || action.result || "").trim();
   if (!report) return;
-  
+
   const outcomeRaw = String(action.outcome || action.status || "").toLowerCase();
   const outcome = ["success", "succeeded", "done", "ok"].includes(outcomeRaw)
     ? "success"
@@ -22,6 +22,28 @@ export async function handleReport(ctx: ActionCtx): Promise<void> {
   if (myTask) {
     if (outcome === "success") upsertTask(sessionId, { id: myTask.id, status: "done", notes: report.slice(0, 160) });
     else upsertTask(sessionId, { id: myTask.id, status: outcome === "blocked" ? "blocked" : "pending", notes: `${outcome}: ${report.slice(0, 140)}` });
+  }
+
+  // —— 指挥官侧对称中断：同任务连续 failed ≥ 5 次，强制 blocked，禁止自由决策 ——
+  if (myTask) {
+    const failKey = `taskfail:${sessionId}:${myTask.id}`;
+    if (outcome === "success") {
+      delete handledActionsRef.current[failKey];
+    } else if (outcome === "failed") {
+      const n = (handledActionsRef.current[failKey] || 0) + 1;
+      handledActionsRef.current[failKey] = n;
+      if (n >= 5) {
+        upsertTask(sessionId, { id: myTask.id, status: "blocked",
+          notes: `连续失败 ${n} 次，已阻断自动重派` });
+        postGroup(sessionId, "system",
+          `⛔ 任务「${myTask.title}」连续失败 ${n} 次，已强制 blocked。`, "error", agentId);
+        await startAgentRun(sessionId, "leader",
+          `[TASK_BLOCKED] 任务「${myTask.title}」连续失败 ${n} 次。禁止再派相同 Worker/相同方法。\n` +
+          `请直接输出 summary 向用户报告现状、卡点与已尝试方法，或提出与之前本质不同的新方案（须写"哪里不同"）。`,
+          { silentUser: true });
+        return; // 阻断后续 [AGENT_REPORT] 的自由决策路径
+      }
+    }
   }
 
   if (outcome === "success") {

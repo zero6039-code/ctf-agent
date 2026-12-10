@@ -3,19 +3,49 @@ import { violatesSandboxPolicy } from "../sandboxPolicy";
 
 const normalizeCmd = (c: string) => c.trim().replace(/\s+/g, " ");
 const DUP_WINDOW_MS = 10 * 60 * 1000;
+const SOFT_LIMIT = 1500;   // 超过则自动落盘执行，不拒绝
+const HARD_LIMIT = 20000;  // 真正离谱才拦
+const LOOP_BREAKER_THRESHOLD = 5;
+const LOOP_BREAKER_WINDOW_MS = 30 * 60 * 1000;
+
+// 基于命令内容的稳定哈希：同一条长命令落到同一路径，保证失败去重可命中
+function hashCmd(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+// 轻量语义指纹：不依赖 crypto，渲染进程可用
+function semanticFingerprint(cmd: string): string {
+  return cmd
+    .replace(/0x[0-9a-f]{2}/gi, "0xHH")
+    .replace(/b'[^']*'/g, "b'...'")
+    .replace(/\b(vt100|xterm[-\w]*)\b/gi, "<TERM>")
+    .replace(/\b\d{2,}\b/g, "N")
+    .replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+// 整条命令原样落盘为 bash 脚本再执行，对解释器类型无假设
+function wrapToScriptFile(cmd: string): { wrapped: string; path: string } {
+  const h = hashCmd(cmd);
+  const path = `/tmp/.autogen_${h}.sh`;
+  let delim = `CTFEOF_${h}`;
+  while (cmd.includes(delim)) delim += "_X"; // 防定界符冲突
+  return { wrapped: `cat > ${path} << '${delim}'\n${cmd}\n${delim}\nbash ${path}`, path };
+}
 
 export async function handleRunShell(ctx: ActionCtx): Promise<void> {
-  const { sessionId, agentId, agent, action, postGroup, requestOrRunCommand, startAgentRun, getSession } = ctx;
-  const cmd = String(action.command || action.cmd || "").trim();
+  const { sessionId, agentId, agent, action, postGroup, requestOrRunCommand, startAgentRun, getSession, upsertTask } = ctx;
+  let cmd = String(action.command || action.cmd || "").trim();
   if (!cmd) return;
 
-  // 防上下文爆炸：拦截巨型命令
-  if (cmd.length > 1500) {
-    postGroup(sessionId, "system", `${agent.name} 输出了过长的命令 (${cmd.length} 字符)，系统已拦截以防上下文爆炸。`, "error", agentId);
-    await startAgentRun(sessionId, agentId, `[SYSTEM_NUDGE] 你的命令过长（${cmd.length}字符），导致系统无法安全执行。\n请将复杂交互拆分为多步，或者精简你的 Python 代码（去掉冗余的 print 和 try-catch）。确保核心逻辑在 40 行以内。`, { silentUser: true });
+  if (cmd.length > HARD_LIMIT) {
+    postGroup(sessionId, "system", `${agent.name} 输出了过长的命令 (${cmd.length} 字符)，已拦截以防上下文爆炸。`, "error", agentId);
+    await startAgentRun(sessionId, agentId, `[SYSTEM_NUDGE] 命令过长（${cmd.length}字符）。请把数据/字典拆成单独文件用 cat 写入，脚本本身保持精简。`, { silentUser: true });
     return;
   }
 
+  // 沙盒策略先对原始命令判定，保持原有拦截语义
   const violation = violatesSandboxPolicy(cmd);
   if (violation) {
     postGroup(sessionId, "system", `已拦截违反沙盒策略的命令：${violation}`, "error", agentId);
@@ -25,6 +55,7 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
     return;
   }
 
+  // 失败去重用原始命令做归一化，与是否落盘无关
   const norm = normalizeCmd(cmd);
   const now = Date.now();
   const dup = (getSession(sessionId)?.attempts || [])
@@ -33,9 +64,42 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   if (dup) {
     postGroup(sessionId, "system", `⚠️ 该命令 10 分钟内已失败过一次（退出码 ${dup.exitCode}），结果大概率不会变，已拦截重复执行。`, "notice", agentId);
     await startAgentRun(sessionId, agentId,
-      `[SYSTEM] 你的命令与刚才失败过的命令完全相同，已被拦截：\n${cmd}\n失败输出片段：${String(dup.output || "").slice(-300)}\n请基于这个已知结果修改命令或换思路，不要原样重试。`,
+      `[SYSTEM] 你的命令与刚才失败过的命令完全相同，已被拦截：\n${cmd.slice(0, 500)}\n失败输出片段：${String(dup.output || "").slice(-300)}\n请基于这个已知结果修改命令或换思路，不要原样重试。`,
       { silentUser: true });
     return;
+  }
+
+  // —— 近似去重 + 循环中断：同 Worker 同一语义指纹连续失败达到阈值即硬阻断 ——
+  const semFp = semanticFingerprint(cmd);
+  const semFails = (getSession(sessionId)?.attempts || [])
+    .slice(-60)
+    .filter((a: any) =>
+      !a.ok &&
+      a.agentId === agentId &&
+      now - a.createdAt < LOOP_BREAKER_WINDOW_MS &&
+      semanticFingerprint(String(a.command || "")) === semFp
+    );
+  if (semFails.length >= LOOP_BREAKER_THRESHOLD) {
+    const myTask = (getSession(sessionId)?.tasks || []).find(
+      (t: any) => t.assignee === agentId && t.status === "in_progress"
+    );
+    if (myTask) upsertTask(sessionId, { id: myTask.id, status: "blocked",
+      notes: `循环中断：语义指纹连续失败 ${semFails.length} 次` });
+    postGroup(sessionId, "system",
+      `⛔ ${agent.name} 对同一假设连续失败 ${semFails.length} 次（指纹 ${semFp.slice(0, 32)}…），已阻断并置任务 blocked。`,
+      "error", agentId);
+    await startAgentRun(sessionId, "leader",
+      `[LOOP_BREAKER] Worker ${agent.name} 同一假设连续失败 ${semFails.length} 次，任务「${myTask?.title || "?"}」已 blocked。\n` +
+      `禁止再派同一 Worker 用相似命令。请二选一：\n1) delegate 给不同 Worker，且 task_goal 写明"与之前方法的具体差异"；\n2) 输出 summary 向用户报告卡点（附最近 3 次失败输出摘要）。`,
+      { silentUser: true });
+    return;
+  }
+
+  const originalLen = cmd.length;
+  if (cmd.length > SOFT_LIMIT) {
+    const { wrapped, path } = wrapToScriptFile(cmd);
+    cmd = wrapped;
+    postGroup(sessionId, "system", `${agent.name} 的命令较长（${originalLen} 字符），已自动落盘为 ${path} 再执行。`, "notice", agentId);
   }
 
   postGroup(sessionId, agentId, `收到，准备执行命令：${cmd}`, "run_shell");

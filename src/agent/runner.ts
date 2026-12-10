@@ -103,7 +103,7 @@ export function createRunAgentOnce(deps: RunnerDeps) {
               const note = `${agent.name} 的 Key 池需等待约 ${waitSeconds} 秒，已将任务交接给可立即运行的 ${target.name}。`;
               setLoadingAgents((prev: any) => ({ ...prev, [agentId]: false }));
               updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: note, finishedAt: Date.now() }));
-              upsertTask(sessionId, { id: myTask.id, assignee: target.id, notes: `Key 池等待，自动交接自 ${agent.name}` });
+              upsertTask(sessionId, { id: myTask.id, assignee: target.id, notes: `${myTask.notes || ""}${myTask.notes ? " " : ""}[交接] Key 池等待，自动交接自 ${agent.name}` });
               postGroup(sessionId, "system", note, "notice", target.id);
               void startAgentRun(sessionId, target.id, `[TASK_HANDOFF]\n${agent.name} 的 Key 池需要等待约 ${waitSeconds} 秒，请你立即接手，不要重复台账里已经执行的命令。\n当前任务：${myTask.title}\n备注：${myTask.notes || "无"}\n\n最新上下文/工具结果：\n${userText}\n\n任务现已在你名下，禁止 claim_task 或只回复“开始执行”。请直接输出下一个实际动作：run_shell / request_web / request_install / report（含 outcome）。`, { silentUser: true, meta: `Key 池等待，接手自 ${agent.name}` });
               return;
@@ -208,7 +208,7 @@ export function createRunAgentOnce(deps: RunnerDeps) {
             postGroup(sessionId, "system", `${agent.name} 遇到 API 错误，自动改派给空闲的 ${target.name} 继续任务。`, "notice");
             const st = getSession(sessionId);
             const myTask = st?.tasks?.find((t: any) => t.assignee === agentId && t.status === "in_progress");
-            if (myTask) upsertTask(sessionId, { id: myTask.id, assignee: target.id, notes: `自动交接自 ${agent.name}` });
+            if (myTask) upsertTask(sessionId, { id: myTask.id, assignee: target.id, notes: `${myTask.notes || ""}${myTask.notes ? " " : ""}[交接] 自动交接自 ${agent.name}（API 错误）` });
             void startAgentRun(sessionId, target.id, `[TASK_HANDOFF]\n原任务 Agent（${agent.name}）遇到 API 错误，请接手继续。\n上下文/任务：\n${userText}\n\n请直接继续执行（需要命令就 run_shell；需要联网 request_web；完成就 report）。`, { silentUser: true, meta: `接手自 ${agent.name}` });
             return;
           }

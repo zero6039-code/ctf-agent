@@ -27,6 +27,7 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
   const seenFps = new Set<string>();
   const assigned: { target: any; spec: any; fp: string | null }[] = [];
   const skipped: string[] = [];
+  const specErrors: string[] = [];
   
   if (rawItems.length > MAX_BATCH_TASKS) skipped.push(`超出单批上限，${rawItems.length - MAX_BATCH_TASKS} 项未派出`);
 
@@ -38,7 +39,11 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
       done_when: item.done_when,
     });
     const specError = validateDelegateSpec(spec.goal, spec.commands, spec.doneWhen);
-    if (specError) { skipped.push(`第 ${i + 1} 项：${specError}`); continue; }
+    if (specError) {
+      skipped.push(`第 ${i + 1} 项：${specError}`);
+      specErrors.push(`第 ${i + 1} 项：${specError}`);
+      continue;
+    }
     const broad = hasOverlyBroadScan(spec.commands);
     if (broad) { skipped.push(`第 ${i + 1} 项：${broad}，已拦截`); continue; }
     const goalKey = spec.goal.replace(/\s+/g, " ").toLowerCase();
@@ -84,6 +89,19 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
 
   clearRetry(`delegate-batch:${sessionId}:${agentId}`);
   if (skipped.length) postGroup(sessionId, "system", `并行派单部分未执行：${skipped.join("；")}`, "notice", agentId);
+    if (specErrors.length) {
+      const specKey = `delegate-batch-spec:${sessionId}:${agentId}`;
+      const specAttempts = bumpRetry(specKey);
+      if (specAttempts <= 2) {
+        postGroup(sessionId, "system", `并行派单有 ${specErrors.length} 项结构不达标：${specErrors.join("；")}，已要求指挥官只重发这些项（第 ${specAttempts}/2 次）。`, "notice", agentId);
+        void startAgentRun(sessionId, "leader", `[DELEGATE_BATCH_SPEC_RETRY]\n以下子任务结构不达标，未派出：\n${specErrors.join("\n")}\n请只重发这些未派出的项（已派出的不要重发），每项 8-400 字 goal、1-6 条 commands、8-300 字 done_when。\n参考：${DELEGATE_BATCH_REQUIRED_EXAMPLE}`, { silentUser: true });
+      } else {
+        postGroup(sessionId, "system", `并行派单结构连续 ${specAttempts - 1} 次不达标，已暂停修正：${specErrors.join("；")}。请手动修复或更换供应商。`, "error", agentId);
+        clearRetry(specKey);
+      }
+    } else {
+      clearRetry(`delegate-batch-spec:${sessionId}:${agentId}`);
+    }
   const batchId = nowId("batch");
   const labels = assigned.map(({ target, spec }) => `${target.name}:${spec.goal.slice(0, 50)}`);
   postGroup(sessionId, "leader", `并行扇出 ${assigned.length} 个子任务（${batchId}）：${labels.join("；")}`, "delegate");
@@ -118,8 +136,9 @@ export async function handleDelegate(ctx: ActionCtx): Promise<void> {
         void startAgentRun(sessionId, "leader", `[DELEGATE_RETRY]\n你刚才的 delegate 不满足结构要求：${specError}\n请重发同一个动作，并严格按下面字段填写：\n${DELEGATE_REQUIRED_EXAMPLE}\n- task_commands 至少 1 条、最多 6 条具体可执行命令；探索阶段第一条用只读探测命令（如 id / ls -la / nmap -sV）。\n- done_when 必须是能用台账里的输出验证的条件，不要写“继续侦察”。`, { silentUser: true });
         return;
       }
-      postGroup(sessionId, "system", `派单结构连续 ${attempts - 1} 次不达标（${specError}），已退回旧格式执行；建议更换支持结构化输出的供应商。`, "notice", agentId);
-      structured = false;
+      postGroup(sessionId, "system", `派单结构连续 ${attempts - 1} 次不达标（${specError}），已暂停本任务，请检查供应商结构化输出或手动派单。`, "error", agentId);
+      clearRetry(`delegate-spec:${sessionId}:${agentId}`);
+      return;
     } else {
       clearRetry(`delegate-spec:${sessionId}:${agentId}`);
     }

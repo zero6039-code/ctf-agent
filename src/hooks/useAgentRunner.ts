@@ -103,6 +103,26 @@ export function useAgentRunner(props: any) {
     );
     // 只对“任务级失败”复盘；纯 API/Key/模型问题复盘没有价值，还会白烧配额。
     const failedAgent = agentId ? getAgent(agentId) : null;
+    // 修复：worker 重试耗尽时主动通知指挥官，避免任务静默卡在 in_progress。
+    // 5 分钟时间窗去重，防止重试循环反复触发。
+    if (failedAgent?.role === "worker") {
+      const myTask = (getSession(sessionId)?.tasks || []).find(
+        (t: any) => t.assignee === agentId && t.status === "in_progress"
+      );
+      if (myTask) {
+        const notifyKey = `retry-exhausted:${sessionId}:${myTask.id}`;
+        const nowTs = Date.now();
+        if (nowTs - (handledActionsRef.current[notifyKey] || 0) > 5 * 60000) {
+          handledActionsRef.current[notifyKey] = nowTs;
+          void startAgentRun(
+            sessionId,
+            "leader",
+            `[RETRY_EXHAUSTED]\n${failedAgent.name} ${what}，已停止自动重试。\n任务：${myTask.title} (id:${myTask.id})\n备注：${myTask.notes || "无"}\n请决定：换 Worker / 换 Key / 让用户介入。不要原样重派同一 Agent。`,
+            { silentUser: true }
+          );
+        }
+      }
+    }
     if (failedAgent?.role === "worker" && !/API|限流|Key|Model|Base URL/i.test(what)) {
       void reflectOnOutcome(sessionId, failedAgent.id, "failed", "retry_exhausted", what);
     }

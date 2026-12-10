@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { ensureLessonsLoaded, type Lesson } from "../utils/lessons";
 import type { Agent, ExecMode, DockerNetwork, WorkspaceMount } from "../types";
 import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
@@ -40,6 +41,8 @@ type Props = {
 export default function SettingsModal(props: Props) {
   const { isSettingsOpen, setIsSettingsOpen, agents, setAgents, execMode, setExecMode, dockerNetwork, setDockerNetwork, workspaceMount, setWorkspaceMount, backupKeys, setBackupKeys, allowUnsandboxed, setAllowUnsandboxed, handleSaveConfig } = props;
   const [customModelIds, setCustomModelIds] = useState<Record<string, boolean>>({});
+  const [testingModels, setTestingModels] = useState<Record<string, boolean>>({});
+  const [availableModels, setAvailableModels] = useState<Record<string, string[]>>({});
   const [lessons, setLessons] = useState<Lesson[]>([]);
   useEffect(() => {
     if (!isSettingsOpen) return;
@@ -57,6 +60,52 @@ export default function SettingsModal(props: Props) {
       setAllowUnsandboxed(true);
     }
     setExecMode(next);
+  };
+
+  const testModels = async (agent: Agent) => {
+    const keys = splitKeys(agent.apiKey);
+    if (!keys.length) {
+      alert("请先填写 API Key");
+      return;
+    }
+    setTestingModels(prev => ({ ...prev, [agent.id]: true }));
+    setAvailableModels(prev => ({ ...prev, [agent.id]: [] }));
+    
+    const provider = providerForBaseUrl(agent.baseUrl);
+    const toTest = Array.from(new Set([...provider.models, agent.model])).filter(Boolean);
+    
+    // 并发测试单个模型，强制 5 秒超时（防止个别废弃模型卡死）
+    const testOne = async (m: string) => {
+      const timeoutPromise = new Promise<boolean>((resolve) => {
+        setTimeout(() => resolve(false), 5000);
+      });
+      
+      const invokePromise = invoke("summarize_text", {
+        agentId: agent.id,
+        sessionId: "test",
+        apiKey: keys[0],
+        baseUrl: agent.baseUrl,
+        model: m,
+        messages: [{ role: "user", content: "hi" }],
+        maxTokens: 1,
+      }).then(() => true).catch(() => false);
+
+      const ok = await Promise.race([invokePromise, timeoutPromise]);
+      return { model: m, ok };
+    };
+    
+    // 并发请求
+    const results = await Promise.all(toTest.map(m => testOne(m)));
+    const working = results.filter(r => r.ok).map(r => r.model);
+    
+    setAvailableModels(prev => ({ ...prev, [agent.id]: working }));
+    if (working.length > 0 && !working.includes(agent.model)) {
+      updateAgentField(agent.id, "model", working[0]);
+    }
+    if (working.length === 0) {
+      alert("没有任何模型可用（或网络超时），请检查 API Key 或网络。");
+    }
+    setTestingModels(prev => ({ ...prev, [agent.id]: false }));
   };
 
   const updateAgentField = (id: string, field: keyof Agent, value: string) => {
@@ -201,11 +250,12 @@ export default function SettingsModal(props: Props) {
               const provider = providerForBaseUrl(agent.baseUrl);
               const keys = splitKeys(agent.apiKey);
               const warning = keyProviderWarning(agent.baseUrl, keys);
-              const modelFits = modelBelongsToProvider(agent.model, provider);
               const retired = retiredModelInfo(agent.model, provider);
               const retiredWarning = modelRetirementWarning(agent.model, provider);
               const showCustomModel = !!customModelIds[agent.id] || provider.models.length === 0;
-              const modelOptions = provider.models.includes(agent.model) || !agent.model ? provider.models : [agent.model, ...provider.models];
+              const tested = availableModels[agent.id] || [];
+  const baseList = tested.length > 0 ? tested : (Array.isArray(provider.models.includes(agent.model) || !agent.model ? provider.models : [agent.model, ...provider.models]) ? provider.models.includes(agent.model) || !agent.model ? provider.models : [agent.model, ...provider.models] : []);
+  const modelOptions = Array.from(new Set([...baseList, agent.model])).filter(Boolean);
               return (
                 <div key={agent.id} style={{ ...cardStyle, padding: 14, background: "rgba(255,255,255,0.03)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
@@ -276,15 +326,18 @@ export default function SettingsModal(props: Props) {
                     </div>
                   )}
                   {provider.known && provider.models.length > 0 && (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, alignItems: "center" }}>
-                      <span style={hintStyle}>推荐模型：</span>
-                      {provider.models.slice(0, 6).map((m) => (
-                        <button key={m} style={chipStyle} onClick={() => updateAgentField(agent.id, "model", m)}>{m}</button>
-                      ))}
-                      {!modelFits && provider.defaultModel && (
-                        <span style={{ ...hintStyle, color: "#ffb95a" }}>当前模型可能不属于 {provider.label}，可点上方推荐切换。</span>
-                      )}
-                    </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 10, alignItems: "center" }}>
+                    <button
+                      style={{ ...chipStyle, background: "#333", color: "#fff", border: "1px solid #555", cursor: testingModels[agent.id] ? "not-allowed" : "pointer", opacity: testingModels[agent.id] ? 0.5 : 1 }}
+                      onClick={() => testModels(agent)}
+                      disabled={testingModels[agent.id]}
+                    >
+                      {testingModels[agent.id] ? "⏳ 正在测试..." : "🔍 测试可用模型"}
+                    </button>
+                    {availableModels[agent.id]?.length > 0 && (
+                      <span style={{ ...hintStyle, color: "#4caf50" }}>✅ 已发现 {availableModels[agent.id].length} 个可用模型</span>
+                    )}
+                  </div>
                   )}
 
                   <label style={{ fontSize: 12, color: "#a8a8b3" }}>API Key（明文，可填多个，每行一个）</label>

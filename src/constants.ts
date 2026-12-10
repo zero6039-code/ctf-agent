@@ -9,4 +9,6 @@ export const DEFAULT_AGENTS: Agent[] = [
   { id: "agent2", name: "Agent 2 (利用)", role: "worker", apiKey: "", baseUrl: "https://integrate.api.nvidia.com/v1", model: "moonshotai/kimi-k3.1-pro", systemPrompt: WORKER_PROMPT },
   { id: "agent3", name: "Agent 3 (验证)", role: "worker", apiKey: "", baseUrl: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", systemPrompt: WORKER_PROMPT }
 ];
-export const DEFAULT_WORKSPACE_MOUNT: WorkspaceMount = { enabled: true, hostPath: "/home/keane/ctf-shared-workspace" };
+// hostPath 留空：后端自动使用 $HOME/.ctf-agent/workspaces/<session>，
+// 按会话隔离且随容器重启保持；填具体路径则沿用用户指定目录。
+export const DEFAULT_WORKSPACE_MOUNT: WorkspaceMount = { enabled: true, hostPath: "" };

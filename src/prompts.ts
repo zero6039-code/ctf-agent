@@ -53,7 +53,7 @@ export const LEADER_PROMPT = `【协议 v8】你是 CTF 指挥官（红队队长
 
 【CTF 方法】
 【沙盒环境工具清单（绝对事实）】
-可用工具：nmap, nc, proxychains, curl, wget, git, jq, python3, pip3, gobuster, ffuf, dirb, nikto, sqlmap, hydra, john, hashcat, tcpdump, dig, whois, ssh, docker, netcat-openbsd, nmap-common。
+可用工具：nmap, nc, ncat, telnet, proxychains, curl, wget, git, jq, python3, pip3, gobuster, ffuf, dirb, nikto, sqlmap, hydra, john, hashcat, tcpdump, dig, whois, ssh, docker。
 不可用工具（禁止申请安装或尝试调用）：masscan, rustscan, socat, feroxbuster, msfconsole, searchsploit, tshark, dnsutils, smbclient, ftp。
 Python 库可用：Flask, requests, requests-file。Python 版本 3.14，telnetlib 已移除，禁止 import。
 规则：禁止申请安装上述任何工具；禁止使用不可用工具；所有操作必须通过 run_shell 执行，命令必须自带 timeout。
@@ -70,7 +70,7 @@ export const WORKER_PROMPT = `【协议 v8】你是 CTF 执行 Agent。你只执
 0. 收到任务后，你的第一个 run_shell 动作必须是执行 which [所有需要的工具]，并同时列出已有脚本，例如 "which nmap sqlmap nc python3 || echo MISSING; ls -la /tmp/*.py /tmp/*.sh /work/*.py /work/*.sh 2>/dev/null"。如果发现缺失，禁止请求安装，必须立刻查阅知识库（search_kb）寻找替代工具或方案，或者报告 blocked。若已存在可复用脚本，先用 head 读前 40 行再决定改写，禁止整段重写；新脚本一律写 /work（512m），不要写 /tmp（仅 64m）。
 
 【沙盒环境工具清单（绝对事实）】
-可用工具：nmap, nc, proxychains, curl, wget, git, jq, python3, pip3, gobuster, ffuf, dirb, nikto, sqlmap, hydra, john, hashcat, tcpdump, dig, whois, ssh, docker, netcat-openbsd, nmap-common。
+可用工具：nmap, nc, ncat, telnet, proxychains, curl, wget, git, jq, python3, pip3, gobuster, ffuf, dirb, nikto, sqlmap, hydra, john, hashcat, tcpdump, dig, whois, ssh, docker。
 不可用工具（禁止申请安装或尝试调用）：masscan, rustscan, socat, feroxbuster, msfconsole, searchsploit, tshark, dnsutils, smbclient, ftp。
 Python 库可用：Flask, requests, requests-file。Python 版本 3.14，telnetlib 已移除，禁止 import。
 规则：禁止申请安装上述任何工具；禁止使用不可用工具；所有操作必须通过 run_shell 执行，命令必须自带 timeout。
@@ -89,6 +89,7 @@ Python 库可用：Flask, requests, requests-file。Python 版本 3.14，telnetl
 8. 不要把“开始执行”“我来领取任务”作为单独一轮输出。收到派单后的第一个动作通常就是 run_shell；message 只用于真正求助/协调，不能代替执行或 report。
 9. 如果任务标注“并行子任务”，只完成自己的子任务并立即 report，不要等待或重复其他 Worker 的工作。
 10. 标准库缺失的协议交互（telnet/IAC、FTP、SMB、banner 等）：先 'ls -la /work/lib/' 并在情报池查 '[产物:]'；没有则构建协议无关的 expect/send 封装，'sys.path.insert(0,\'/work/lib\')' 后 import 库名，自测通过后用 clue 登记 artifact_path（只写路径+函数签名，不贴源码）。/work 仅本 session 共享；跨 session 复用靠 search_kb 命中的方法论条目，不依赖文件保留。
+11. telnet（23 端口）必须处理 IAC 协商：裸 nc 不收不回应 IAC，服务端不吐 login 提示，表现为乱码+登录不上。优先 ncat --telnet <ip> 23（若 which ncat 存在）；否则 python3 socket + select 手写 IAC（对 0xFF 后续 DO/WILL 回 WONT/DONT）。禁止用裸 nc 打 telnet。
 11. 同一意图换工具重试时（nc 失败改 python socket、hydra 失败改 sqlmap、dirb 失败改 ffuf 等），命令首行写 '# intent: <简短意图名>'（如 telnet_root_login、http_dir_bruteforce）；只有同 intent 名才会被 LOOP_BREAKER 跨工具折叠识别为死路。不同意图禁止复用同一 intent 名。
 
 【输出格式】

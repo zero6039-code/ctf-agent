@@ -4,7 +4,7 @@
 export type SandboxTools = { available: string[]; banned: string[] };
 
 export const DEFAULT_SANDBOX_TOOLS: SandboxTools = {
-  available: ["nmap","nc","proxychains","curl","wget","git","jq","python3","pip3",
+  available: ["nmap","nc","ncat","telnet","proxychains","curl","wget","git","jq","python3","pip3",
     "gobuster","ffuf","dirb","nikto","sqlmap","hydra","john","hashcat","tcpdump",
     "dig","whois","ssh","docker"],
   banned: ["masscan","rustscan","socat","feroxbuster","msfconsole","searchsploit",

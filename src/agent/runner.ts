@@ -34,6 +34,9 @@ export type RunnerDeps = {
 
 // 换手阈值：等待低于此值时原地等待，避免多 Worker 互相接力导致重复预热上下文。
 const TASK_HANDOFF_WAIT_MS = 15000;
+// 调试循环锁：worker 有连续尝试时，15–60s 内的短等待优先原地排队，避免交接打断上下文。
+const DEBUG_LOCK_MS = 60_000;
+const DEBUG_MIN_ATTEMPTS = 3;
 
 export function createRunAgentOnce(deps: RunnerDeps) {
   const {
@@ -78,7 +81,17 @@ export function createRunAgentOnce(deps: RunnerDeps) {
       let picked = pickKey(agent.id, agent.baseUrl, reservedTokens, tpmBudget);
       if (!picked) throw new Error(`${agent.name} 没有可用 API Key`);
       if (picked.waitMs > 0) {
-        if (picked.waitMs > TASK_HANDOFF_WAIT_MS && agent.role === "worker") {
+        // attempts 为 unshift 存储：索引 0 最新，故 slice(0, N)；且按 agentId 过滤，避免他人尝试误判。
+        const myRecent = (getSession(sessionId)?.attempts || [])
+          .filter((a: any) => a.agentId === agentId)
+          .slice(0, 5);
+        const inDebugLoop = myRecent.length >= DEBUG_MIN_ATTEMPTS;
+        const plannedWaitMs = Math.min(picked.waitMs, 90_000);
+        const blockHandoff = inDebugLoop && plannedWaitMs <= DEBUG_LOCK_MS;
+        if (blockHandoff) {
+          postGroup(sessionId, "system", `${agent.name} 处于连续调试中，排队 ${Math.ceil(plannedWaitMs / 1000)} 秒后继续（不交接，保留上下文）。`, "notice", agentId);
+        }
+        if (!blockHandoff && picked.waitMs > TASK_HANDOFF_WAIT_MS && agent.role === "worker") {
           const myTask = (getSession(sessionId)?.tasks || []).find((t: any) => t.assignee === agentId && t.status === "in_progress");
           if (myTask) {
             let target: any = null;

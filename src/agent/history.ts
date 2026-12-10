@@ -67,7 +67,7 @@ function buildHistoryParts(
   const clueLines: string[] = [];
   let clueTokens = 0;
   for (const c of (session.clues || []).slice(0, CLUE_LIMIT)) {
-    const line = `- 【${String(c.title || "").slice(0, 40)}】(来自: ${c.source}): ${String(c.detail || "").slice(0, 160)}`;
+    const line = `- 【${String(c.title || "").slice(0, 40)}】(来自: ${c.source}): ${String(c.detail || "").slice(0, 160)}${c.artifactPath ? ` [产物:${c.artifactPath}]` : ""}`;
     const t = estimateTokens(line) + 1;
     if (clueLines.length > 0 && clueTokens + t > CLUE_TOKEN_BUDGET) break;
     clueLines.push(line);

@@ -165,6 +165,25 @@ export async function handleDelegate(ctx: ActionCtx): Promise<void> {
   const toRaw = String(action.to || "any").trim();
   const legacyTask = String(action.task || action.content || "").trim();
   const spec = readDelegateSpec(action);
+
+  // 首轮探测硬拦截：session 无任何任务时拒绝单 delegate，要求 delegate_batch ≥2 项并行
+  if ((getSession(sessionId)?.tasks || []).length === 0) {
+    const fwAttempts = bumpRetry(`delegate-firstwave:${sessionId}`);
+    if (fwAttempts <= 2) {
+      postGroup(sessionId, "system",
+        `这是对新目标的首次派单，不允许用单个 delegate（第 ${fwAttempts}/2 次）。请用 delegate_batch 至少拆 2 项并行：已知服务直探/快扫 + 全端口深扫。`,
+        "notice", agentId);
+      void startAgentRun(sessionId, "leader",
+        `[DELEGATE_FIRSTWAVE_RETRY]\n首轮探测必须用 delegate_batch 至少拆 2 项并行执行：\n` +
+        `1. 若题目/已知信息提到具体服务或协议（Telnet/FTP/SSH 等），第一项直接针对该服务端口探测/拓展；否则用快速常见端口扫描（top 1000）先出信号。\n` +
+        `2. 第二项是常规全面侦察（全端口/服务版本识别），与第一项并行跑，不要等它完成。\n` +
+        `不要在还没有任何开放端口信息时就做登录/爆破尝试。\n` +
+        `请重新输出 delegate_batch，batch 至少 2 项。`,
+        { silentUser: true });
+      return;
+    }
+    clearRetry(`delegate-firstwave:${sessionId}`);
+  }
   const hasSpec = ["task_goal", "task_commands", "done_when"].some((k) => Object.prototype.hasOwnProperty.call(action, k));
   let structured = hasSpec;
   

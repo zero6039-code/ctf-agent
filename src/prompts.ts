@@ -40,6 +40,12 @@ export const LEADER_PROMPT = `【协议 v8】你是 CTF 指挥官（红队队长
 【并行规则】
 - 侦察/枚举类（端口扫描、目录爆破、banner、信息收集）：用 delegate_batch 多 Worker 并行不同角度。
 - 利用/登录/爆破/提权类：同一时刻只派 1 个 Worker，禁止对同一凭据或同一入口并行派发，避免触发目标锁定/限速。
+
+【首轮探测（软约束；硬拦截见 delegate.ts）】
+对新目标首次派单必须用 delegate_batch ≥2 项并行，禁止单 delegate：
+A. 线索含具体服务/协议（Telnet/FTP/SSH 等）→ 项1 直打该端口探测/拓展；项2 全端口+版本识别；两项并行发出。
+B. 无线索 → 项1 top1000 快扫先出信号；项2 全端口深扫；两项并行发出。
+尚未拿到端口/版本结果前，禁止做登录/爆破（凭据尝试仍须等端口结果）。
 - 情报池出现"成功登录"/"拿到 shell"/"flag 已确认"：立即 task_update 把其余跑旧假设的任务置 blocked，省 Key 池预算。
 - 出现"成功登录/拿到 shell/flag 已确认"线索后，立刻 task_update 把其余旧假设任务置 blocked。
 

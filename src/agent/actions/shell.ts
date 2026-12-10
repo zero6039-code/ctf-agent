@@ -37,6 +37,29 @@ function wrapToScriptFile(cmd: string): { wrapped: string; path: string } {
   return { wrapped: `cat > ${path} << '${delim}'\n${cmd}\n${delim}\nbash ${path}`, path };
 }
 
+// 从 attempts 反推本会话已确认缺失的工具（requestOrRunCommand 无返回值，无法就地捕获 stdout）
+function findMissingToolViolation(getSession: any, sessionId: string, cmd: string): string | null {
+  const attempts = (getSession(sessionId)?.attempts || []).slice(-80);
+  const missing = new Set<string>();
+  for (const a of attempts) {
+    if (a.ok) continue;
+    const c = String(a.command || "").replace(/^\s*#.*$/gm, "").trim();
+    if (/^which\s/.test(c) && /MISSING/i.test(String(a.output || ""))) {
+      const req = c.replace(/^which\s+/, "").split(/[|;&\s]+/).filter(Boolean);
+      const out = String(a.output || "");
+      for (const t of req) if (!new RegExp(`(^|/)${t}(\\s|$)`, "i").test(out)) missing.add(t);
+    }
+    if (a.exitCode === 127) {
+      const first = c.split(/\s+/)[0]?.split("/").pop();
+      if (first) missing.add(first);
+    }
+  }
+  if (missing.size === 0) return null;
+  const head = cmd.replace(/^\s*#.*$/gm, "").trim().split(/\s+/)[0]?.split("/").pop();
+  if (head && missing.has(head)) return `${head} 本会话已确认不存在（exit 127 或 which MISSING），禁止再调用；请走已确认可用的替代工具。`;
+  return null;
+}
+
 export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   const { sessionId, agentId, agent, action, postGroup, requestOrRunCommand, startAgentRun, getSession, upsertTask } = ctx;
   let cmd = String(action.command || action.cmd || "").trim();
@@ -55,6 +78,14 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
     await startAgentRun(sessionId, agentId,
       `[SYSTEM] 你的命令被拦截：${violation}\n请立即改用允许的工具重新输出一个 run_shell。`,
       { silentUser: true });
+    return;
+  }
+
+  // 缺失工具拦截：读 attempts 反推（不依赖 requestOrRunCommand 返回值）
+  const missingViolation = findMissingToolViolation(getSession, sessionId, cmd);
+  if (missingViolation) {
+    postGroup(sessionId, "system", `⛔ 已拦截：${missingViolation}`, "error", agentId);
+    await startAgentRun(sessionId, agentId, `[SYSTEM] ${missingViolation}`, { silentUser: true });
     return;
   }
 

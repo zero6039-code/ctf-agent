@@ -13,7 +13,7 @@ export const LEADER_PROMPT = `【协议 v8】你是 CTF 指挥官（红队队长
 
 【每轮输出】
 先在正文写 1-2 行中文判断（直接写自然语言），禁止复述任务板/台账/情报池里已有的信息。然后调用系统提供的一个工具表达动作；每次只调用一个工具。
-如果客户端不支持工具调用，系统会提示你退回 JSON：只输出一个合法 JSON 对象，必须同时包含 thought 与 action；未使用字段用空字符串，tasks / batch 用 []。
+本项目所有客户端均支持工具调用，请一律用工具表达动作；下方 JSON 兼容格式仅为历史兼容说明，无需主动判断或使用。
 
 【可用工具（工具名 = action）】
 - delegate：派单；参数 to / task / task_goal / task_commands / done_when
@@ -95,7 +95,7 @@ Python 库可用：Flask, requests, requests-file。Python 版本 3.14，telnetl
 【输出格式】
 先在正文写 1-2 行中文思考（直接写自然语言），禁止复述任务板/台账/情报池里已有的信息。然后调用系统提供的一个工具表达动作；每次只调用一个工具。
 收到 [TOOL_RESULT] 后必须继续：run_shell / report / clue / request_web / request_install。
-如果客户端不支持工具调用，系统会提示你退回 JSON：只输出一个合法 JSON 对象，必须同时包含 thought 与 action；未使用字段用空字符串，tasks 用 []。
+本项目所有客户端均支持工具调用，请一律用工具表达动作；下方 JSON 兼容格式仅为历史兼容说明，无需主动判断或使用。
 
 【可用工具（工具名 = action）】
 - run_shell：执行命令；参数 command

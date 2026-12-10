@@ -4,6 +4,15 @@ import { nowId } from "../../utils/id";
 import { readDelegateSpec, validateDelegateSpec, formatDelegateBody } from "../delegate";
 import { taskFingerprint, findDuplicateTask, REDO_RE } from "../fingerprint";
 
+
+// auth 攻击判定：只认主动攻击动作/工具，不认协议名（避免误伤 which telnet / nmap -p22）
+const AUTH_ATTACK_RE = /\b(hydra|medusa|patator|ncrack)\b|爆破|撞库|默认凭据|密码喷洒|暴力破解|凭证测试|登录尝试/i;
+const IP_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
+const targetsOf = (s: string): string[] => [...new Set(String(s || "").match(IP_RE) || [])];
+// 双空 → false（宁可漏拦不误伤）；否则任一重叠即冲突
+const overlaps = (a: string[], b: string[]): boolean => a.length > 0 && b.length > 0 && a.some(x => b.includes(x));
+const isAuthAttack = (goal: string): boolean => AUTH_ATTACK_RE.test(goal || "");
+
 // 代码兜底：拦截对过大网段（/21 及以上，即 2048+ IP）的主动扫描。
 // 无 CIDR 或 bits>=22（/22 及更小网段）放行；命中返回原因字符串。
 function hasOverlyBroadScan(commands: string[]): string | null {
@@ -83,6 +92,27 @@ export async function handleDelegateBatch(ctx: ActionCtx): Promise<void> {
     }
     reserved.add(target.id);
     seenGoals.add(goalKey);
+    // 并行约束：同目标 auth 攻击禁并行（同批 + 已在跑的 in_progress）
+    if (isAuthAttack(spec.goal)) {
+      const curTargets = targetsOf(`${spec.goal} ${spec.commands.join(" ")}`);
+      const batchClash = assigned.find(({ spec: s0 }) =>
+        isAuthAttack(s0.goal) &&
+        overlaps(curTargets, targetsOf(`${s0.goal} ${s0.commands.join(" ")}`))
+      );
+      if (batchClash) {
+        skipped.push(`第 ${i + 1} 项：与同批 auth 任务目标重叠（${curTargets.join(",")}），禁止并行`);
+        continue;
+      }
+      const clash = (getSession(sessionId)?.tasks || []).find((t: any) =>
+        t.status === "in_progress" &&
+        isAuthAttack(t.title || "") &&
+        overlaps(curTargets, targetsOf(`${t.title || ""} ${t.notes || ""}`))
+      );
+      if (clash) {
+        skipped.push(`第 ${i + 1} 项：目标 ${curTargets.join(",")} 已有 auth 任务「${clash.title}」在跑，禁止并行`);
+        continue;
+      }
+    }
     assigned.push({ target, spec, fp });
   }
 

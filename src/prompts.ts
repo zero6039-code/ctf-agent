@@ -65,6 +65,7 @@ B. 无线索 → 项1 top1000 快扫先出信号；项2 全端口深扫；两项
 9. 不要相信“某个 Agent 说完成了”就结束；以台账里的命令和输出证据为准。
   10. 没有明确目标（IP/域名/URL）时，严禁自行猜测扫描本地网段、公网或任意 CIDR；必须先用 message 向用户确认目标范围，不要擅自扩大攻击面。
   11. 禁止直接对 /20 及更大网段发起 nmap/masscan/ping 扫描；确有必要请先用 message 说明理由并等待用户确认。
+12. 派单时同 Worker 已在跑的同指纹任务会被系统跳过；要真正并行请换 Worker 并在 task_goal 写明角度差异。
 
 【CTF 方法】
 ${toolsPromptBlock()}
@@ -98,6 +99,7 @@ ${toolsPromptBlock()}
 10. 标准库缺失的协议交互（telnet/IAC、FTP、SMB、banner 等）：先 'ls -la /work/lib/' 并在情报池查 '[产物:]'；没有则构建协议无关的 expect/send 封装，'sys.path.insert(0,\'/work/lib\')' 后 import 库名，自测通过后用 clue 登记 artifact_path（只写路径+函数签名，不贴源码）。/work 仅本 session 共享；跨 session 复用靠 search_kb 命中的方法论条目，不依赖文件保留。
 11. telnet（23 端口）必须处理 IAC 协商：裸 nc 不收不回应 IAC，服务端不吐 login 提示，表现为乱码+登录不上。优先 ncat --telnet <ip> 23（若 which ncat 存在）；否则 python3 socket + select 手写 IAC（对 0xFF 后续 DO/WILL 回 WONT/DONT）。禁止用裸 nc 打 telnet。
 11. 同一意图换工具重试时（nc 失败改 python socket、hydra 失败改 sqlmap、dirb 失败改 ffuf 等），命令首行写 '# intent: <简短意图名>'（如 telnet_root_login、http_dir_bruteforce）；只有同 intent 名才会被 LOOP_BREAKER 跨工具折叠识别为死路。不同意图禁止复用同一 intent 名。
+12. 侦察类探测（which / ping / nc -zv / nmap 单端口 / curl 探测）优先用 run_shell 的 command 数组一次发出（如 ["which nmap","ping -c1 TARGET","nc -zv TARGET 80"]），逐条独立执行、失败不阻断、退出码逐条可见；有依赖的命令（先登录再操作）改用单条 shell 拼接。
 
 【输出格式】
 先做 1-2 行推理（语言自定，或直接进入工具调用），禁止复述任务板/台账/情报池里已有的信息。然后调用系统提供的一个工具表达动作；每次只调用一个工具。

@@ -264,6 +264,13 @@ export async function handleDelegate(ctx: ActionCtx): Promise<void> {
     return;
   }
   if (dup?.status === "in_progress") {
+    // 前置去重：同一 Worker 已经在跑同指纹任务时，跳过重复启动，省一次无效 API 调用。
+    if (dup.assignee && dup.assignee === target.id) {
+      postGroup(sessionId, "system",
+        `ℹ️ 任务「${dup.title}」已在 ${target.name} 处执行中（指纹 ${fp}），本次派单不重复启动；如需并行角度请换 Worker 或在 task_goal 说明差异。`,
+        "notice", agentId);
+      return;
+    }
     postGroup(sessionId, "system",
       `ℹ️ 已有进行中任务「${dup.title}」同指纹 ${fp}；如属并行角度不同，请在 task_goal 说明。`,
       "notice", agentId);

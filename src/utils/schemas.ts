@@ -71,7 +71,7 @@ export const WORKER_ACTION_SCHEMA = {
       type: "string",
       enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task", "search_kb", "inspect_attempt"],
     },
-    command: { type: "string" },
+    command: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }], description: "单条命令，或数组（侦察类并行批量，逐条独立执行、失败不阻断）" },
     title: { type: "string" },
     detail: { type: "string" },
     content: { type: "string" },

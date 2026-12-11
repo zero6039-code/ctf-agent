@@ -83,6 +83,14 @@ function findMissingToolViolation(getSession: any, sessionId: string, cmd: strin
   return null;
 }
 
+// 多命令拼接：每条独立执行、失败不阻断、退出码逐条可见；单条原样返回。
+function joinCommands(cmds: string[]): string {
+  if (cmds.length === 1) return cmds[0];
+  return cmds
+    .map((c, i) => `{ ${c.trim().replace(/;+\s*$/, "")}; }; ec=$?; echo "[c${i + 1} exit=$ec]"`)
+    .join("; ");
+}
+
 export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   const { sessionId, agentId, agent, action, postGroup, requestOrRunCommand, startAgentRun, getSession, upsertTask } = ctx;
 
@@ -98,8 +106,13 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
     return;
   }
   const args = parsed.args;
-  let cmd = String(args.command ?? args.cmd ?? "").trim();
-  if (!cmd) return;
+  // command 兼容 string | string[]：单条行为完全不变；多条走 joinCommands。
+  const rawCmd = action.command ?? action.cmd;
+  const inputCmds: string[] = Array.isArray(rawCmd)
+    ? rawCmd.map((c: any) => String(c || "").trim()).filter(Boolean)
+    : [String(rawCmd || "").trim()].filter(Boolean);
+  if (!inputCmds.length) return;
+  let cmd = inputCmds.length === 1 ? inputCmds[0] : joinCommands(inputCmds);
 
   if (cmd.length > HARD_LIMIT) {
     postGroup(sessionId, "system", `${agent.name} 输出了过长的命令 (${cmd.length} 字符)，已拦截以防上下文爆炸。`, "error", agentId);
@@ -107,8 +120,18 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
     return;
   }
 
-  // 沙盒策略先对原始命令判定，保持原有拦截语义
-  const violation = violatesSandboxPolicy(cmd);
+  // 沙盒策略逐条判定（拼接后仍保留原语义；单条时等价于原逻辑）
+  for (const c of inputCmds) {
+    const v = violatesSandboxPolicy(c);
+    if (v) {
+      postGroup(sessionId, "system", `已拦截违反沙盒策略的命令：${v}`, "error", agentId);
+      await startAgentRun(sessionId, agentId,
+        `[SYSTEM] 你的命令被拦截：${v}\n请立即改用允许的工具重新输出一个 run_shell。`,
+        { silentUser: true });
+      return;
+    }
+  }
+  const violation = null as string | null;
   if (violation) {
     spanStart("run_shell_reject", { agentId, reason: `sandbox:${violation}` }).end("skip");
     postGroup(sessionId, "system", `已拦截违反沙盒策略的命令：${violation}`, "error", agentId);

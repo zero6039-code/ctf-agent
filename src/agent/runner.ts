@@ -143,7 +143,12 @@ export function createRunAgentOnce(deps: RunnerDeps) {
         toolChoice: "auto",
         // worker 单步执行 low 足够；leader 多假设权衡用 medium。
         // 供应商不支持时 Rust 降级链自动去掉该字段重试。
-        reasoningEffort: agent.role === "worker" ? "low" : "medium",
+        reasoningEffort: (() => {
+          // 命令首行 # effort: medium|high 时覆盖 worker 默认 low；leader 仍固定 medium。
+          if (agent.role !== "worker") return "medium";
+          const m = userText.match(/^\s*#\s*effort:\s*(low|medium|high)/im);
+          return m ? m[1] : "low";
+        })(),
       });
       if (usage && Number(usage.total_tokens) > 0) {
         adjustTokens(agent.id, agent.baseUrl, effectiveKey, reservedTokens, Number(usage.total_tokens));

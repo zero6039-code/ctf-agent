@@ -14,7 +14,11 @@ export async function handleWebSearch(ctx: ActionCtx): Promise<void> {
   const query = String(action.query || action.q || action.content || "").trim();
   if (!query) return;
   const qLower = query.toLowerCase();
-  const suspiciousFlagSearch = /\bflag\b|root flag|user flag|\/root\/|proof\.txt|32 hex|ctf flag|htb .*flag|meow .*flag/.test(qLower);
+  // 拦截两类：(1) 直接找 flag；(2) 找特定靶机的答案/writeup/solution。
+  // 允许：通用方法论（"smbclient 匿名登录"、"nmap smb-enum-shares 用法"、"impacket psexec 参数"）。
+  const flagPattern = /\bflag\b|root flag|user flag|\/root\/|proof\.txt|32 hex|ctf flag|htb .*flag|meow .*flag/;
+  const answerPattern = /writeup|walkthrough|solution|how (to|do i) (solve|pwn|root)|exploit.*(htb|hackthebox|vulnhub)|(htb|hackthebox|vulnhub).*exploit|靶机.*(解法|答案|拿flag|思路.*细节)/;
+  const suspiciousFlagSearch = flagPattern.test(qLower) || answerPattern.test(qLower);
   if (suspiciousFlagSearch) {
     postGroup(sessionId, "leader", `已拦截不合适的联网搜索（疑似直接找靶机 flag）：${query}`, "notice");
     await startAgentRun(sessionId, "leader", `[WEB_SEARCH_BLOCKED]\nquery: ${query}\nreason: 这是靶机题目取证/找 flag 请求，不应通过网页搜索直接找答案。请改为 delegate 给空闲 Worker，在靶机上执行命令获取证据（task_goal + task_commands + done_when，例如用 nc 登录后 ls /root），再 summary。`, { silentUser: true });

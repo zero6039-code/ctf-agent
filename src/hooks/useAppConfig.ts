@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Agent, Session, WorkspaceMount, ExecMode, DockerNetwork } from "../types";
 import { LEADER_PROMPT, WORKER_PROMPT, PROMPT_VERSION } from "../prompts";
@@ -18,6 +18,8 @@ type ConfigProps = {
 
 export function useAppConfig(props: ConfigProps) {
   const { agents, setAgents, sessions, setSessions, activeSessionId, setActiveSessionId, workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork, backupKeys, setBackupKeys, allowUnsandboxed, setAllowUnsandboxed } = props;
+  // 幂等落盘：同一份 payload 不重复序列化+加密写盘，避免 React effect 重跑触发 O(n) 写放大
+  const lastSavedRef = useRef("");
 
   useEffect(() => {
     (async () => {
@@ -127,6 +129,8 @@ export function useAppConfig(props: ConfigProps) {
 
   const persistConfig = async (nextAgents = agents, nextSessions = sessions, nextActive = activeSessionId, nextMount = workspaceMount, nextExecMode = execMode, nextDockerNetwork = dockerNetwork, nextBackupKeys = backupKeys, nextAllowUnsandboxed = allowUnsandboxed) => {
     const payload = JSON.stringify({ agents: nextAgents, sessions: nextSessions, activeSessionId: nextActive, workspaceMount: nextMount, execMode: nextExecMode, dockerNetwork: nextDockerNetwork, backupKeys: nextBackupKeys, allowUnsandboxed: nextAllowUnsandboxed });
+    if (payload === lastSavedRef.current) return;
+    lastSavedRef.current = payload;
     if ((window as any).__TAURI_INTERNALS__) {
       await invoke("save_app_config", { content: payload });
       // 不再在 localStorage 里保留第二份明文 API Key。

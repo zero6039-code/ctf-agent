@@ -75,6 +75,7 @@ export default function MessageList(props: Props) {
   useEffect(() => {
     const styleTag = document.createElement("style");
     styleTag.innerHTML = `
+        .msg-row { content-visibility: auto; contain-intrinsic-size: auto 100px; }
       .msg-actions { opacity: 0.3; transition: opacity 0.2s; }
       .msg-bubble-wrapper:hover .msg-actions { opacity: 1; }
     `;
@@ -106,7 +107,7 @@ export default function MessageList(props: Props) {
           const timeStr = msgTime ? new Date(msgTime).toLocaleTimeString('zh-CN', { hour12: false }) : "";
 
         return (
-          <div key={idx} style={{ marginBottom: 20, display: "flex", justifyContent: alignRight ? "flex-end" : "flex-start" }}>
+          <div key={idx} className="msg-row" style={{ marginBottom: 20, display: "flex", justifyContent: alignRight ? "flex-end" : "flex-start" }}>
             <div className="msg-bubble-wrapper" style={{ maxWidth: "85%", display: "flex", flexDirection: "column", alignItems: alignRight ? "flex-end" : "flex-start" }}>
               
               {isEditing ? (

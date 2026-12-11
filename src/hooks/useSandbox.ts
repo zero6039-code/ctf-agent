@@ -64,13 +64,13 @@ export function useSandbox(props: any) {
   };
 
   const approvePendingInstall = async (agentId: string, msgIndex: number, command: string) => {
-    if (!activeSession || isSandboxBusy(activeSession.id, agentId)) return;
-    updateMessageAt(activeSession.id, agentId, msgIndex, (m: any) => ({ ...m, content: (m.content || "") + "\n已确认，开始执行安装...\n", pendingAction: undefined }));
-    postGroup(activeSession.id, "user", `已批准安装工具：${command}`, "approval", agentId);
-    await runSandboxCommand(agentId, command, true, activeSession.id);
-    setTimeout(() => {
-      void startAgentRun(activeSession.id, "leader", `[SYSTEM] 用户已同意执行安装命令：${command}。请检查安装结果并继续推进任务。`, { silentUser: true });
-    }, 2000);
+    if (!activeSession) return;
+    updateMessageAt(activeSession.id, agentId, msgIndex, (m: any) => ({ ...m, content: (m.content || "") + "\n✅ 用户已手动处理安装，正在重新探测工具...\n", pendingAction: undefined }));
+    postGroup(activeSession.id, "user", `用户已手动处理安装请求：${command}`, "approval", agentId);
+    // 不执行命令；让 Agent 重新 which 探测，存在则继续，缺失则换路
+    await startAgentRun(activeSession.id, "leader",
+      `[INSTALL_HANDLED]\n用户已手动处理安装请求：${command}\n系统不会执行安装。请：\n1) 先派 Worker 用 run_shell 执行 "which <tool> || command -v <tool>" 探测；\n2) 存在 → 继续原任务；\n3) 不存在 → 改用 python3/socket/nc 或 search_kb 找替代，禁止再次对同一工具 request_install。`,
+      { silentUser: true });
   };
 
   const rejectPendingInstall = async (agentId: string, msgIndex: number, command: string) => {

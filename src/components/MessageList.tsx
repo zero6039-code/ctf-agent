@@ -212,7 +212,7 @@ export default function MessageList(props: Props) {
               )}
               {msg.pendingAction?.type === "install-confirm" && (
                 <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
-                  <button style={{ background: "rgba(80,220,140,0.18)", border: "none", color: "#80e0a0", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void approvePendingInstall(activeTab, idx, msg.pendingAction!.command)}>同意安装</button>
+                  <button style={{ background: "rgba(80,220,140,0.18)", border: "none", color: "#80e0a0", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void approvePendingInstall(activeTab, idx, msg.pendingAction!.command)}>我已装好</button>
                   <button style={{ background: "rgba(255,255,255,0.08)", border: "none", color: "#fff", padding: "6px 12px", borderRadius: 6, cursor: "pointer" }} disabled={sandboxBusy} onClick={() => void rejectPendingInstall(activeTab, idx, msg.pendingAction!.command)}>拒绝</button>
                 </div>
               )}

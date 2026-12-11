@@ -161,7 +161,7 @@ pub struct ApiFullResponse {
 pub struct RateLimitPayload {
     pub agent_id: String,
     pub session_id: String,
-    pub api_key: String,
+    pub key_id: String,
     pub limit_tokens: Option<u64>,
     pub remaining_tokens: Option<u64>,
     pub limit_requests: Option<u64>,

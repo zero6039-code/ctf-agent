@@ -137,6 +137,7 @@ export function createRunAgentOnce(deps: RunnerDeps) {
       }
       effectiveKey = picked.key;
       const usage = await invoke<{ total_tokens?: number } | null>("call_ai_agent", {
+        keyId: await keyId(apiKey),
         agentId, sessionId, apiKey: effectiveKey, baseUrl: agent.baseUrl, model: agent.model, messages,
         jsonSchema: agent.role === "leader" ? LEADER_ACTION_SCHEMA : WORKER_ACTION_SCHEMA,
         tools: toolsForAgent,

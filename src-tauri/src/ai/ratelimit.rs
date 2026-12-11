@@ -30,7 +30,7 @@ pub fn rate_limit_payload(
     res: &reqwest::Response,
     agent_id: &str,
     session_id: &str,
-    api_key: &str,
+    key_id: &str,
 ) -> RateLimitPayload {
     let reset_ms = res
         .headers()
@@ -46,7 +46,7 @@ pub fn rate_limit_payload(
     RateLimitPayload {
         agent_id: agent_id.to_string(),
         session_id: session_id.to_string(),
-        api_key: api_key.to_string(),
+        key_id: key_id.to_string(),
         limit_tokens: header_u64(res, "x-ratelimit-limit-tokens"),
         remaining_tokens: header_u64(res, "x-ratelimit-remaining-tokens"),
         limit_requests: header_u64(res, "x-ratelimit-limit-requests"),

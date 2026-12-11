@@ -1,3 +1,4 @@
+use sha2::Digest;
 use tauri::{AppHandle, Emitter};
 
 use crate::ai::ratelimit::rate_limit_payload;
@@ -160,9 +161,13 @@ pub async fn call_ai_agent(
         }
     })?;
 
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(api_key.as_bytes());
+    let key_id = hex::encode(&hasher.finalize()[..4]);
+
     let _ = app.emit(
         "rate_limit",
-        rate_limit_payload(&res, &agent_id, &session_id, &api_key),
+        rate_limit_payload(&res, &agent_id, &session_id, &key_id),
     );
 
     if used.stream {
@@ -243,9 +248,13 @@ pub async fn summarize_text(
         let body_text = res.text().await.unwrap_or_default();
         return Err(format!("API 返回错误: {}", body_text));
     }
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(api_key.as_bytes());
+    let key_id = hex::encode(&hasher.finalize()[..4]);
+
     let _ = app.emit(
         "rate_limit",
-        rate_limit_payload(&res, &agent_id, &session_id, &api_key),
+        rate_limit_payload(&res, &agent_id, &session_id, &key_id),
     );
     let full = res
         .json::<ApiFullResponse>()

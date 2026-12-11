@@ -407,3 +407,8 @@ export function poolStatus(agentId: string, baseUrl: string): PoolStatus {
     waitMs: ready > 0 ? 0 : (Number.isFinite(waitMs) ? waitMs : 0),
   };
 }
+
+export async function keyId(key: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return Array.from(new Uint8Array(buf)).slice(0, 4).map(b => b.toString(16).padStart(2, "0")).join("");
+}

@@ -30,6 +30,8 @@ urlencoding = "2"
 aes-gcm = "0.10"
 base64 = "0.22"
 rand = "0.8"
+sha2 = "0.11.3"
+hex = "0.4.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
@@ -44,3 +46,5 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+sha2 = "0.10"
+hex = "0.4"

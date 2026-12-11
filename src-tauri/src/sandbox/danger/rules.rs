@@ -311,10 +311,48 @@ fn looks_like_obfuscated_exec(lower: &str) -> bool {
         && (lower.contains(" -d") || lower.contains(" --decode"));
     let hex_decode = lower.contains("xxd -r")
         || (lower.contains("printf") && lower.contains("\\x"));
+    if b64_decode || hex_decode {
+        return true;
+    }
+    // 解释器内嵌代码：仅当 payload 含写/执行风险才判为混淆。
+    // 纯网络读探测（socket/requests/urllib）放行，避免误杀只读连接测试。
     let embedded = ["python3 -c", "python -c", "perl -e", "ruby -e", "node -e"]
         .iter()
         .any(|p| lower.contains(*p));
-    b64_decode || hex_decode || embedded
+    if !embedded {
+        return false;
+    }
+    let write_risk = [
+        "rmtree", "unlink", "os.remove", "os.system", "os.popen",
+        "subprocess", "shutil.rmtree", "eval(", "exec(",
+    ]
+    .iter()
+    .any(|p| lower.contains(p));
+    // open() 默认是读模式，只有显式写模式才算风险；
+    // 且要求 "open(" 前不是标识符字符，避免 urlopen(/reopen(/fopen( 误伤。
+    write_risk || contains_open_write(&lower)
+}
+
+fn contains_open_write(s: &str) -> bool {
+    for (i, _) in s.match_indices("open(") {
+        let before_ok = i == 0 || {
+            let b = s.as_bytes()[i - 1];
+            !(b.is_ascii_alphanumeric() || b == b'_')
+        };
+        if !before_ok {
+            continue;
+        }
+        let end = (i + 120).min(s.len());
+        let rest = &s[i..end];
+        if ["'w'", "\"w\"", "'a'", "\"a\"", "'x'", "\"x\"",
+            "'w+'", "\"w+\"", "'wb'", "\"wb\"", "'ab'", "\"ab\""]
+            .iter()
+            .any(|m| rest.contains(m))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -348,4 +386,27 @@ mod tests {
     #[test] fn reg_echo_misses() { assert!(!f("echo hello world")); }
     #[test] fn reg_cat_misses() { assert!(!f("cat /etc/passwd")); }
     #[test] fn reg_fork_bomb_hits() { assert!(f(":(){ :|:& };:")); }
+
+    // ---- 根因2 修复：纯网络读探测放行，不误判为混淆执行 ----
+    #[test] fn reg_socket_probe_misses() {
+        assert!(!f(r#"python3 -c "import socket; s=socket.socket(); s.settimeout(5); s.connect(('1.2.3.4',445)); print(s.recv(1024))""#));
+    }
+    #[test] fn reg_requests_get_misses() {
+        assert!(!f(r#"python3 -c "import requests; print(requests.get('http://x').text)""#));
+    }
+    #[test] fn reg_python_open_write_hits() {
+        assert!(f(r#"python3 -c "open('/etc/passwd','w').write('x')""#));
+    }
+    #[test] fn reg_python_open_read_misses() {
+        assert!(!f(r#"python3 -c "print(open('/etc/passwd').read())""#));
+    }
+    #[test] fn reg_urllib_probe_misses() {
+        assert!(!f(r#"python3 -c "import urllib.request; print(urllib.request.urlopen('http://x').read())""#));
+    }
+    #[test] fn reg_os_system_still_hits() {
+        assert!(f(r#"python3 -c "import os; os.system('id')""#));
+    }
+    #[test] fn reg_subprocess_still_hits() {
+        assert!(f(r#"python3 -c "import subprocess; subprocess.run(['rm','-rf','/'])""#));
+    }
 }

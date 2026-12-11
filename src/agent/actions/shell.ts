@@ -2,6 +2,28 @@ import type { ActionCtx } from "./types";
 import { violatesSandboxPolicy } from "../sandboxPolicy";
 
 const normalizeCmd = (c: string) => c.trim().replace(/\s+/g, " ");
+// run_shell 参数严格契约：command/cmd 至少一个非空 string；timeout_secs 为数字或纯数字串
+type RunShellArgs = { command?: string; cmd?: string; timeout_secs?: number | string };
+function validateRunShell(a: any): { ok: true; args: RunShellArgs } | { ok: false; error: string } {
+  if (!a || typeof a !== "object" || Array.isArray(a))
+    return { ok: false, error: "(root): 参数必须是对象" };
+  const { command, cmd, timeout_secs } = a;
+  if (command !== undefined && typeof command !== "string")
+    return { ok: false, error: "command: 必须是字符串" };
+  if (cmd !== undefined && typeof cmd !== "string")
+    return { ok: false, error: "cmd: 必须是字符串" };
+  const c = command ?? cmd;
+  if (typeof c !== "string" || c.trim().length === 0)
+    return { ok: false, error: "command/cmd: 必须是非空字符串" };
+  if (c.length > 20000)
+    return { ok: false, error: "command: 超过 20000 字符" };
+  if (timeout_secs !== undefined) {
+    const n = typeof timeout_secs === "number" ? timeout_secs : Number(timeout_secs);
+    if (!Number.isFinite(n)) return { ok: false, error: "timeout_secs: 必须是数字" };
+  }
+  return { ok: true, args: { command, cmd, timeout_secs } };
+}
+
 const DUP_WINDOW_MS = 10 * 60 * 1000;
 const SOFT_LIMIT = 1500;   // 超过则自动落盘执行，不拒绝
 const HARD_LIMIT = 20000;  // 真正离谱才拦
@@ -62,7 +84,19 @@ function findMissingToolViolation(getSession: any, sessionId: string, cmd: strin
 
 export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   const { sessionId, agentId, agent, action, postGroup, requestOrRunCommand, startAgentRun, getSession, upsertTask } = ctx;
-  let cmd = String(action.command || action.cmd || "").trim();
+
+  // 模型输出契约校验：拒绝非字符串 command、非法 timeout_secs
+  const parsed = validateRunShell(action);
+  if (!parsed.ok) {
+    const msg = parsed.error;
+    postGroup(sessionId, "system", `工具参数不合法，已拒绝执行：${msg}`, "error", agentId);
+    await startAgentRun(sessionId, agentId,
+      `[SYSTEM] run_shell 参数不合法（${msg}）。请严格输出 {"command": "<非空字符串>", "timeout_secs": <数字, 10-600>}。`,
+      { silentUser: true });
+    return;
+  }
+  const args = parsed.args;
+  let cmd = String(args.command ?? args.cmd ?? "").trim();
   if (!cmd) return;
 
   if (cmd.length > HARD_LIMIT) {
@@ -147,7 +181,7 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   }
 
   postGroup(sessionId, agentId, `收到，准备执行命令：${cmd}`, "run_shell");
-  const raw = Number(action.timeout_secs);
+  const raw = Number(args.timeout_secs);
   const timeoutSecs = Number.isFinite(raw) ? Math.min(600, Math.max(10, Math.round(raw))) : undefined;
   await requestOrRunCommand(agentId, cmd, sessionId, true, timeoutSecs);
 }

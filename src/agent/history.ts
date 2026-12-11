@@ -3,6 +3,7 @@ import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
 import { historyLimit, TASK_LIMIT, CLUE_LIMIT, ATTEMPT_LIMIT, REFLECT_LESSON_LIMIT } from "./constants";
 import { extractKeywords, getLessonsSync, matchLessons, formatLessonsForPrompt } from "../utils/lessons";
 import { estimateTokens } from "../utils/keyPool";
+import { screenToolResult } from "./guard";
 
 function buildHistoryParts(
   sessionId: string,
@@ -95,7 +96,9 @@ function buildHistoryParts(
     const recentTool = hasFreshToolResult ? [] : (session.chats[agentId] || []).filter((m: any) => m.kind === "tool").slice(-1);
     for (const t of recentTool) {
       const clipped = (t.content || "").slice(-1200);
-      push("user", `[最近工具输出]\n${clipped}`);
+      const screened = screenToolResult(clipped);
+      if (screened.flagged) console.warn("[guard] 最近工具输出命中注入特征", { len: clipped.length });
+      push("user", `[最近工具输出]\n${screened.text}`);
     }
   }
   const raw = (session.chats[agentId] || []).filter((m: any) => m.kind !== "tool" && (m.role === "user" || m.role === "assistant") && (m.content || "").trim());
@@ -106,7 +109,17 @@ function buildHistoryParts(
     if (content.length > maxLen) content = content.slice(0, Math.floor(maxLen / 2)) + "\n...[已截断]...\n" + content.slice(-Math.floor(maxLen / 2));
     push(m.role === "assistant" ? "assistant" : "user", content);
   }
-  if (extraUserText && extraUserText.trim()) push("user", extraUserText.trim());
+  if (extraUserText && extraUserText.trim()) {
+    const ut = extraUserText.trim();
+    if (ut.startsWith("[TOOL_RESULT]")) {
+      const body = ut.slice("[TOOL_RESULT]".length).replace(/^\s*\n?/, "");
+      const screened = screenToolResult(body);
+      if (screened.flagged) console.warn("[guard] TOOL_RESULT 命中注入特征", { len: body.length });
+      push("user", `[TOOL_RESULT]\n${screened.text}`);
+    } else {
+      push("user", ut);
+    }
+  }
   return { messages, charCount };
 }
 

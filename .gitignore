@@ -40,3 +40,6 @@ build_kb.py
 fix_*.sh
 inject_*.sh
 force_*.sh
+
+# scan artifacts
+telnet.py

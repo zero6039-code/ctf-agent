@@ -1,5 +1,6 @@
 import type { ActionCtx } from "./types";
 import { violatesSandboxPolicy } from "../sandboxPolicy";
+import { spanStart } from "../trace";
 
 const normalizeCmd = (c: string) => c.trim().replace(/\s+/g, " ");
 // run_shell 参数严格契约：command/cmd 至少一个非空 string；timeout_secs 为数字或纯数字串
@@ -89,6 +90,7 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   const parsed = validateRunShell(action);
   if (!parsed.ok) {
     const msg = parsed.error;
+    spanStart("run_shell_reject", { agentId, reason: msg }).end("skip");
     postGroup(sessionId, "system", `工具参数不合法，已拒绝执行：${msg}`, "error", agentId);
     await startAgentRun(sessionId, agentId,
       `[SYSTEM] run_shell 参数不合法（${msg}）。请严格输出 {"command": "<非空字符串>", "timeout_secs": <数字, 10-600>}。`,
@@ -108,6 +110,7 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   // 沙盒策略先对原始命令判定，保持原有拦截语义
   const violation = violatesSandboxPolicy(cmd);
   if (violation) {
+    spanStart("run_shell_reject", { agentId, reason: `sandbox:${violation}` }).end("skip");
     postGroup(sessionId, "system", `已拦截违反沙盒策略的命令：${violation}`, "error", agentId);
     await startAgentRun(sessionId, agentId,
       `[SYSTEM] 你的命令被拦截：${violation}\n请立即改用允许的工具重新输出一个 run_shell。`,
@@ -118,6 +121,7 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   // 缺失工具拦截：读 attempts 反推（不依赖 requestOrRunCommand 返回值）
   const missingViolation = findMissingToolViolation(getSession, sessionId, cmd);
   if (missingViolation) {
+    spanStart("run_shell_reject", { agentId, reason: `missing:${missingViolation}` }).end("skip");
     postGroup(sessionId, "system", `⛔ 已拦截：${missingViolation}`, "error", agentId);
     await startAgentRun(sessionId, agentId, `[SYSTEM] ${missingViolation}`, { silentUser: true });
     return;
@@ -183,5 +187,12 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
   postGroup(sessionId, agentId, `收到，准备执行命令：${cmd}`, "run_shell");
   const raw = Number(args.timeout_secs);
   const timeoutSecs = Number.isFinite(raw) ? Math.min(600, Math.max(10, Math.round(raw))) : undefined;
-  await requestOrRunCommand(agentId, cmd, sessionId, true, timeoutSecs);
+  const tr = spanStart("run_shell", { agentId, cmd: cmd.slice(0, 200), timeoutSecs, len: cmd.length });
+  try {
+    await requestOrRunCommand(agentId, cmd, sessionId, true, timeoutSecs);
+    tr.end("ok");
+  } catch (e) {
+    tr.end("error", { err: String(e) });
+    throw e;
+  }
 }

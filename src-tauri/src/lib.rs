@@ -72,7 +72,8 @@ pub fn run() {
             commands::search_kb::search_kb, commands::search_kb::promote_lesson_to_kb,
             commands::lesson_embeddings::load_lesson_embeddings,
             commands::lesson_embeddings::save_lesson_embeddings,
-            commands::lesson_embeddings::clear_lesson_embeddings
+            commands::lesson_embeddings::clear_lesson_embeddings,
+            commands::trace::append_trace,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

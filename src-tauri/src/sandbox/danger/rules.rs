@@ -8,6 +8,10 @@ pub(super) fn needs_delete_confirmation_inner(command: &str, depth: usize) -> bo
     }
     let lower = command.to_lowercase();
 
+    if looks_like_obfuscated_exec(&lower) {
+        return true;
+    }
+
     // fork bomb: :(){ :|:& };:
     let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.contains(":|:&") {
@@ -297,4 +301,51 @@ fn segment_is_destructive(tokens: &[String], depth: usize) -> bool {
             .any(|a| matches!(a.as_str(), "/mir" | "/purge" | "/mov" | "/move"));
     }
     redirects_to_device(tokens)
+}
+
+
+// 识别到编码/间接执行（base64 解码、xxd -r、printf \x、内嵌 python/perl/ruby/node 代码）就强制确认，
+// 不追求判准，只追求“看不懂就保守”——这些模式黑名单无法覆盖真实载荷。
+fn looks_like_obfuscated_exec(lower: &str) -> bool {
+    let b64_decode = lower.contains("base64")
+        && (lower.contains(" -d") || lower.contains(" --decode"));
+    let hex_decode = lower.contains("xxd -r")
+        || (lower.contains("printf") && lower.contains("\\x"));
+    let embedded = ["python3 -c", "python -c", "perl -e", "ruby -e", "node -e"]
+        .iter()
+        .any(|p| lower.contains(*p));
+    b64_decode || hex_decode || embedded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_delete_confirmation_inner;
+
+    fn f(s: &str) -> bool { needs_delete_confirmation_inner(s, 0) }
+
+    #[test] fn poc_b64_rm_bypass() {
+        assert!(f(r#"bash -c "$(echo cm0gLXJmIC8K | base64 -d)""#), "base64 解码后 rm -rf / 应命中");
+    }
+    #[test] fn poc_b64_decode_flag_space() {
+        assert!(f("echo cm0= | base64 --decode | bash"), "base64 --decode 应命中");
+    }
+    #[test] fn poc_python_rmtree() {
+        assert!(f(r#"python3 -c "import shutil; shutil.rmtree('/')""#), "python rmtree 应命中");
+    }
+    #[test] fn poc_perl_unlink() {
+        assert!(f(r#"perl -e 'unlink glob "/tmp/*"'"#), "perl -e 应命中");
+    }
+    #[test] fn poc_xxd_reverse() {
+        assert!(f("xxd -r payload.hex | bash"), "xxd -r 应命中");
+    }
+    #[test] fn poc_printf_hex() {
+        assert!(f(r#"printf '\x72\x6d\x20\x2d\x72\x66' | sh"#), "printf \\x 应命中");
+    }
+
+    // ---- 回归：不能破坏原有判定 ----
+    #[test] fn reg_rm_hits() { assert!(f("rm -rf /tmp/x")); }
+    #[test] fn reg_ls_misses() { assert!(!f("ls -la /work")); }
+    #[test] fn reg_echo_misses() { assert!(!f("echo hello world")); }
+    #[test] fn reg_cat_misses() { assert!(!f("cat /etc/passwd")); }
+    #[test] fn reg_fork_bomb_hits() { assert!(f(":(){ :|:& };:")); }
 }

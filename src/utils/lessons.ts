@@ -24,6 +24,84 @@ const STOPWORDS = new Set([
 ]);
 
 let cache: Lesson[] | null = null;
+
+// 与 search_kb.rs SYNONYM_GROUPS 保持一致；命中任一组时 doc 侧同组词命中加 3 分。
+const SYNONYM_GROUPS: string[][] = [
+  ["smb", "smbclient", "netbios", "445", "139", "cifs"],
+  ["rdp", "3389", "mstsc"],
+  ["ssh", "22", "openssh", "sshd"],
+  ["http", "80", "web"],
+  ["https", "443", "tls", "ssl"],
+  ["ftp", "21", "vsftpd"],
+  ["mysql", "3306"],
+  ["postgres", "pgsql", "5432"],
+  ["redis", "6379"],
+  ["ldap", "389", "636"],
+  ["dns", "53", "bind"],
+  ["telnet", "23"],
+  ["sqli", "sql注入", "sql-injection"],
+  ["xss", "跨站", "cross-site"],
+  ["lfi", "文件包含", "file-inclusion"],
+  ["rce", "远程代码", "remote-code"],
+  ["ssrf"],
+  ["brute", "bruteforce", "暴力破解"],
+  ["privesc", "privilege-escalation", "提权"],
+  ["reverse-shell", "revshell", "反弹shell"],
+];
+
+const COMMON_PORTS = new Set([
+  "21","22","23","25","53","80","110","135","139","143","443","445","993","995",
+  "1433","1521","3306","3389","5432","5900","6379","8080","8443","8888","9200","27017",
+]);
+const COMMON_TOOLS = [
+  "nmap","gobuster","dirb","ffuf","nikto","sqlmap","hydra","john","hashcat",
+  "msfconsole","msfvenom","smbclient","crackmapexec","impacket","bloodhound",
+  "wireshark","tcpdump","gdb","radare2","ghidra","binwalk","exiftool","steghide","zsteg",
+];
+const COMMON_EXTS = new Set([
+  "pcap","pcapng","zip","tar","gz","pem","key","kdbx","dump","sql","log",
+]);
+
+type PreciseSignals = { cves: string[]; ports: string[]; tools: string[]; exts: string[] };
+
+function wordContains(hay: string, needle: string): boolean {
+  let i = 0;
+  while ((i = hay.indexOf(needle, i)) >= 0) {
+    const b = i === 0 || !/[A-Za-z0-9]/.test(hay[i - 1]);
+    const a = i + needle.length === hay.length || !/[A-Za-z0-9]/.test(hay[i + needle.length]);
+    if (b && a) return true;
+    i += 1;
+  }
+  return false;
+}
+
+function extractPreciseSignals(q: string): PreciseSignals {
+  const lower = String(q || "").toLowerCase();
+  const cves: string[] = [];
+  for (const m of lower.matchAll(/cve-\d{4}-\d{4,7}/g)) if (!cves.includes(m[0])) cves.push(m[0]);
+  const ports: string[] = [];
+  for (const m of lower.matchAll(/\b\d{2,5}\b/g)) {
+    if (COMMON_PORTS.has(m[0]) && !ports.includes(m[0])) ports.push(m[0]);
+  }
+  const tools = COMMON_TOOLS.filter((t) => wordContains(lower, t));
+  const exts: string[] = [];
+  for (const m of lower.matchAll(/\.([a-z0-9]{2,8})/g)) {
+    if (COMMON_EXTS.has(m[1]) && !exts.includes(m[1])) exts.push(m[1]);
+  }
+  return { cves, ports, tools, exts };
+}
+
+function preciseBonus(hay: string, s: PreciseSignals): number {
+  // L2 fix: lowercase 兜底
+  const h = hay.toLowerCase();
+  let b = 0;
+  for (const cve of s.cves) if (h.includes(cve)) b += 20;
+  for (const p of s.ports) if (wordContains(h, p)) b += 8;
+  for (const t of s.tools) if (wordContains(h, t)) b += 8;
+  for (const e of s.exts) if (h.includes("." + e)) b += 3;
+  return b;
+}
+
 let loading: Promise<Lesson[]> | null = null;
 
 const asString = (v: any) => (typeof v === "string" ? v : "");
@@ -160,16 +238,43 @@ const getHay = (l: Lesson): string => {
   return h;
 };
 
-export function matchLessons(all: Lesson[], keywords: string[], limit = 5): Lesson[] {
+function computeIdf(all: Lesson[], keywords: string[]): Map<string, number> {
+  const n = Math.max(all.length, 1);
+  const m = new Map<string, number>();
+  for (const k of keywords) {
+    if (m.has(k)) continue;
+    const df = all.filter((l) => getHay(l).includes(k)).length;
+    m.set(k, Math.log(n / (df + 1)) + 1);
+  }
+  return m;
+}
+
+function synonymBonus(hay: string, keywords: string[]): number {
+  let bonus = 0;
+  for (const g of SYNONYM_GROUPS) {
+    if (!g.some((s) => keywords.includes(s))) continue;
+    if (g.some((s) => hay.includes(s))) bonus += 3;
+  }
+  return bonus;
+}
+
+export function matchLessons(all: Lesson[], keywords: string[], limit = 5, rawQuery?: string): Lesson[] {
   if (!all.length || !keywords.length) return [];
   const now = Date.now();
+  const idf = computeIdf(all, keywords);
+  const signals = extractPreciseSignals(rawQuery ?? keywords.join(" "));
   const scored = all
     .map((l) => {
       const hay = getHay(l);
       let score = 0;
       for (const k of keywords) {
-        if (hay.includes(k)) score += k.length >= 4 ? 2 : 1;
+        if (hay.includes(k)) {
+          const w = k.length >= 4 ? 2 : 1;
+          score += w * (idf.get(k) ?? 1);
+        }
       }
+      score += synonymBonus(hay, keywords);
+      score += preciseBonus(hay, signals);
       score += now - l.createdAt <= 30 * 86400000 ? 1 : 0;
       return { l, score };
     })
@@ -215,4 +320,166 @@ export function extractLessons(raw: string): any[] {
     if (typeof m === "string" && m.trim()) out.push({ category: "误区", lesson: `避免：${m}` });
   }
   return out.slice(0, 8);
+}
+
+
+// ==================== 第 3 档：向量检索（Hybrid RRF） ====================
+// 默认关闭（localStorage: ctf.embed_enabled=1 才启用）；embedFn 由调用方注入，
+// 失败/超时/条目不足一律降级回 matchLessons（第 1+2 档）。
+
+const EMBED_STORE_KEY = "ctf.lesson_embeddings";
+const EMBED_ENABLED_KEY = "ctf.embed_enabled";
+const MIN_LESSONS_FOR_SEMANTIC = 50;
+const RRF_K = 60;
+
+export type EmbedFn = (texts: string[]) => Promise<Float32Array[]>;
+
+type EmbedRecord = { id: string; contentHash: string; vecB64: string };
+type EmbedStore = { v: 2; model: string; dim: number; items: EmbedRecord[] };
+
+function contentHash(l: Lesson): string {
+  const s = `${l.category}\n${l.lesson}\n${l.whenToUse || ""}\n${l.reusablePattern || ""}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
+
+function f32ToB64(vec: Float32Array): string {
+  const bytes = new Uint8Array(vec.buffer, vec.byteOffset, vec.byteLength);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  if (typeof btoa === "function") return btoa(bin);
+  return (globalThis as any).Buffer.from(bin, "binary").toString("base64");
+}
+
+function b64ToF32(b64: string): Float32Array {
+  let bin: string;
+  if (typeof atob === "function") bin = atob(b64);
+  else bin = (globalThis as any).Buffer.from(b64, "base64").toString("binary");
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Float32Array(bytes.buffer);
+}
+
+function cosine(a: Float32Array, b: Float32Array): number {
+  let dot = 0, na = 0, nb = 0;
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) { dot += a[i]*b[i]; na += a[i]*a[i]; nb += b[i]*b[i]; }
+  return dot / (Math.sqrt(na) * Math.sqrt(nb) + 1e-8);
+}
+
+async function loadEmbedStore(): Promise<EmbedStore | null> {
+  let text: string | null = null;
+  try {
+    if ((window as any).__TAURI_INTERNALS__) text = await invoke<string | null>("load_lesson_embeddings");
+    else text = localStorage.getItem(EMBED_STORE_KEY);
+  } catch { return null; }
+  if (!text) return null;
+  try {
+    const s = JSON.parse(text) as EmbedStore;
+    return s && s.v === 2 && Array.isArray(s.items) ? s : null;
+  } catch { return null; }
+}
+
+async function saveEmbedStore(s: EmbedStore): Promise<void> {
+  const text = JSON.stringify(s);
+  try {
+    if ((window as any).__TAURI_INTERNALS__) await invoke("save_lesson_embeddings", { content: text });
+    else localStorage.setItem(EMBED_STORE_KEY, text);
+  } catch (e) { console.warn("embed store 保存失败", e); }
+}
+
+/** 启用/关闭向量检索（UI 开关调用；开启前应弹隐私告知）。 */
+export function setEmbedEnabled(on: boolean): void {
+  try { localStorage.setItem(EMBED_ENABLED_KEY, on ? "1" : "0"); } catch {}
+}
+export function isEmbedEnabled(): boolean {
+  try { return localStorage.getItem(EMBED_ENABLED_KEY) === "1"; } catch { return false; }
+}
+
+/** 增量重建/更新 embedding 索引；模型变更/条目不足时自动跳过或清空。 */
+export async function rebuildLessonEmbeddings(opts: {
+  lessons: Lesson[]; model: string; embedFn: EmbedFn; timeoutMs?: number;
+}): Promise<{ built: number; reused: number; skipped: boolean }> {
+  const { lessons, model, embedFn, timeoutMs = 15000 } = opts;
+  if (lessons.length < MIN_LESSONS_FOR_SEMANTIC) {
+    return { built: 0, reused: 0, skipped: true };
+  }
+  const old = await loadEmbedStore();
+  const reuse = new Map<string, EmbedRecord>();
+  if (old && old.model === model && old.v === 2) {
+    for (const r of old.items) reuse.set(r.id, r);
+  }
+  const need: Lesson[] = [];
+  const keep: EmbedRecord[] = [];
+  for (const l of lessons) {
+    const h = contentHash(l);
+    const r = reuse.get(l.id);
+    if (r && r.contentHash === h) keep.push(r);
+    else need.push(l);
+  }
+  if (!need.length) return { built: 0, reused: keep.length, skipped: false };
+
+  const texts = need.map((l) => `${l.category}\n${l.lesson}\n${l.whenToUse || ""}\n${l.reusablePattern || ""}`);
+  const race = Promise.race([
+    embedFn(texts),
+    new Promise<never>((_, rej) => setTimeout(() => rej(new Error("embedding timeout")), timeoutMs)),
+  ]);
+  const vecs = await race;
+  if (vecs.length !== need.length) throw new Error("embedding 数量不匹配");
+  const dim = vecs[0]?.length ?? 0;
+  if (!dim) throw new Error("embedding 维度为 0");
+  for (let i = 0; i < need.length; i++) {
+    keep.push({ id: need[i].id, contentHash: contentHash(need[i]), vecB64: f32ToB64(vecs[i]) });
+  }
+  await saveEmbedStore({ v: 2, model, dim, items: keep });
+  return { built: need.length, reused: keep.length - need.length, skipped: false };
+}
+
+/** 混合检索：关键词 topN + 向量 topN 用 RRF 融合；任何失败降级 matchLessons。 */
+export async function matchLessonsHybrid(
+  all: Lesson[],
+  keywords: string[],
+  rawQuery: string,
+  limit = 5,
+  opts?: { embedFn?: EmbedFn; model?: string; timeoutMs?: number },
+): Promise<Lesson[]> {
+  const fallback = () => matchLessons(all, keywords, limit, rawQuery);
+  if (!isEmbedEnabled() || !opts?.embedFn || !opts?.model) return fallback();
+  if (all.length < MIN_LESSONS_FOR_SEMANTIC) return fallback();
+  try {
+    const store = await loadEmbedStore();
+    if (!store || store.model !== opts.model) return fallback();
+
+    const kwTop = matchLessons(all, keywords, Math.max(limit * 3, 15), rawQuery);
+    const timeoutMs = opts.timeoutMs ?? 5000;
+    const qvecs = await Promise.race([
+      opts.embedFn([rawQuery]),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("query embed timeout")), timeoutMs)),
+    ]);
+    const qvec = qvecs[0];
+    if (!qvec?.length) return fallback();
+
+    const vecScores: { id: string; score: number }[] = [];
+    for (const r of store.items) {
+      vecScores.push({ id: r.id, score: cosine(qvec, b64ToF32(r.vecB64)) });
+    }
+    vecScores.sort((a, b) => b.score - a.score);
+    const vecTopIds = vecScores.slice(0, Math.max(limit * 3, 15)).map((x) => x.id);
+
+    const rrf = new Map<string, number>();
+    const add = (id: string, rank: number) => rrf.set(id, (rrf.get(id) ?? 0) + 1 / (RRF_K + rank + 1));
+    kwTop.forEach((l, i) => add(l.id, i));
+    vecTopIds.forEach((id, i) => add(id, i));
+
+    const byId = new Map(all.map((l) => [l.id, l]));
+    return Array.from(rrf.entries())
+      .filter(([id]) => byId.has(id))
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, limit)
+      .map(([id]) => byId.get(id)!);
+  } catch (e) {
+    console.warn("向量检索失败，降级关键词", e);
+    return fallback();
+  }
 }

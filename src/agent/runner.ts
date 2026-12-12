@@ -45,7 +45,7 @@ export function createRunAgentOnce(deps: RunnerDeps) {
     clearRetry, startAgentRun, claimBackupKey, agentsRef, loadingAgentsRef, retryCountsRef
   } = deps;
 
-  return async (sessionId: string, agentId: string, userText: string, opts?: { silentUser?: boolean; meta?: string; from?: string }) => {
+  return async (sessionId: string, agentId: string, userText: string, opts?: { silentUser?: boolean; meta?: string; from?: string; toolResult?: { callId: string; name: string; args: string; content: string } }) => {
     const session = getSession(sessionId); const agent = getAgent(agentId); if (!session || !agent) return;
     const agentKeys = splitKeys(agent.apiKey);
     if (agentKeys.length === 0) { appendMessage(sessionId, agentId, { role: "assistant", kind: "chat", content: `❌ ${agent.name} 未配置 API Key` }); postGroup(sessionId, "system", `${agent.name} 未配置 API Key，无法执行任务。`, "error", agentId); return; }
@@ -66,12 +66,28 @@ export function createRunAgentOnce(deps: RunnerDeps) {
       const hasFormatRetry = Object.keys(retryCountsRef.current).some((k) =>
         k.startsWith(`format:${sessionId}:${agentId}:`),
       );
+      const effectiveUserText = opts?.toolResult ? "" : userText;
       const messages = buildHistoryForAgent(
         sessionId,
         agentId,
-        isFirstCall || hasFormatRetry ? userText + extraHint : userText,
+        isFirstCall || hasFormatRetry ? effectiveUserText + extraHint : effectiveUserText,
         { getSession, getAgent }
       );
+      // 原生 tool 协议（向前兼容）：上层若提供 toolResult，则以 assistant.tool_calls + role:"tool" 回灌。
+      // 未提供时行为 100% 不变。
+      if (opts?.toolResult) {
+        const { callId, name, args, content } = opts.toolResult;
+        (messages as any[]).push({
+          role: "assistant",
+          content: null,
+          tool_calls: [{ id: callId, type: "function", function: { name, arguments: args } }],
+        });
+        (messages as any[]).push({
+          role: "tool",
+          tool_call_id: callId,
+          content,
+        });
+      }
       const toolsForAgent = agent.role === "leader" ? LEADER_TOOLS : WORKER_TOOLS;
       if (abortIfCancelled(agentId)) return;
 

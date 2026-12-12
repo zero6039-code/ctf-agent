@@ -21,6 +21,7 @@ const chipStyle = { ...btnStyle, padding: "3px 8px", fontSize: 11, lineHeight: 1
 const hintStyle = { fontSize: 11, color: "#8f8f9a", lineHeight: 1.5 };
 
 type Props = {
+  setDialog: any;
   isSettingsOpen: boolean;
   setIsSettingsOpen: (v: boolean) => void;
   agents: Agent[];
@@ -54,12 +55,10 @@ export default function SettingsModal(props: Props) {
   }, [isSettingsOpen]);
   if (!isSettingsOpen) return null;
 
-  const handleExecModeChange = (next: ExecMode) => {
+  const handleExecModeChange = async (next: ExecMode) => {
     if (next === "docker") { setExecMode(next); return; }
     if (!allowUnsandboxed) {
-      const ok = window.confirm(
-        "警告：wsl / windows 模式不是沙箱。\n\n命令会以你的用户权限直接在真实宿主机执行：\n- WSL 默认可读写 /mnt/c（Windows 用户目录）\n- 可通过 interop 调用 powershell.exe / cmd.exe\n- LLM 幻觉或被提示注入时可能误删/外泄文件\n\n仍要启用吗？"
-      );
+      const ok = await new Promise<boolean>(resolve => props.setDialog({ type: "confirm", title: "未沙箱警告", message: "警告：wsl / windows 模式不是沙箱。\n\n命令会以你的用户权限直接在真实宿主机执行：\n- WSL 默认可读写 /mnt/c（Windows 用户目录）\n- 可通过 interop 调用 powershell.exe / cmd.exe\n- LLM 幻觉或被提示注入时可能误删/外泄文件\n\n仍要启用吗？", okText: "仍要启用", resolve }));
       if (!ok) return;
       setAllowUnsandboxed(true);
     }

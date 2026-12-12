@@ -62,7 +62,7 @@ function App() {
   useEffect(() => { backupKeysRef.current = backupKeys; }, [backupKeys]);
   const [sessionMenu, setSessionMenu] = useState<{ x: number; y: number; sessionId: string } | null>(null);
   const [agentMenu, setAgentMenu] = useState<{ x: number; y: number; agentId: string } | null>(null);
-  const [dialog, setDialog] = useState<null | { type: "notice"; title: string; message: string } | { type: "delete-session"; sessionId: string; name: string; cleanupContainer: boolean } | { type: "rename-session"; sessionId: string; value: string } | { type: "rename-agent"; agentId: string; value: string }>(null);
+  const [dialog, setDialog] = useState<null | { type: "notice"; title: string; message: string } | { type: "confirm"; title?: string; message: string; okText?: string; resolve: (v: boolean) => void } | { type: "delete-session"; sessionId: string; name: string; cleanupContainer: boolean } | { type: "rename-session"; sessionId: string; value: string } | { type: "rename-agent"; agentId: string; value: string }>(null);
 
   const [openReasonKeys, setOpenReasonKeys] = useState<Record<string, boolean>>({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);

@@ -237,7 +237,7 @@ export default function MainView(props: any) {
       )}
 
       <DialogBox dialog={dialog} setDialog={setDialog} sessions={sessions} setSessions={setSessions} agents={agents} setAgents={setAgents} activeSessionId={activeSessionId} workspaceMount={workspaceMount} execMode={execMode} dockerNetwork={dockerNetwork} persistConfig={persistConfig} confirmDeleteSession={confirmDeleteSession} />
-      <SettingsModal isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} agents={agents} setAgents={setAgents} execMode={execMode} setExecMode={setExecMode} dockerNetwork={dockerNetwork} setDockerNetwork={setDockerNetwork} workspaceMount={workspaceMount} setWorkspaceMount={setWorkspaceMount} backupKeys={backupKeys} setBackupKeys={setBackupKeys} allowUnsandboxed={allowUnsandboxed} setAllowUnsandboxed={setAllowUnsandboxed} handleSaveConfig={handleSaveConfig} />
+      <SettingsModal isSettingsOpen={isSettingsOpen} setIsSettingsOpen={setIsSettingsOpen} agents={agents} setAgents={setAgents} execMode={execMode} setExecMode={setExecMode} dockerNetwork={dockerNetwork} setDockerNetwork={setDockerNetwork} workspaceMount={workspaceMount} setWorkspaceMount={setWorkspaceMount} backupKeys={backupKeys} setBackupKeys={setBackupKeys} allowUnsandboxed={allowUnsandboxed} setAllowUnsandboxed={setAllowUnsandboxed} handleSaveConfig={handleSaveConfig} setDialog={setDialog} />
     </div>
   );
 }

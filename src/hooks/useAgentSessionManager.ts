@@ -87,10 +87,11 @@ export function useAgentSessionManager(props: any) {
     try { await persistConfig(nextAgents, nextSessions, activeSessionId, workspaceMount, execMode, dockerNetwork); } catch (e) { console.warn(e); }
   };
 
-  const requestDeleteAgent = (agentId: string) => {
+  const requestDeleteAgent = async (agentId: string) => {
     const target = agents.find((a: any) => a.id === agentId);
     if (!target || target.role !== "worker") return;
-    if (!window.confirm(`删除 ${target.name}？该 Agent 的配置和聊天记录将被彻底移除。`)) return;
+    const ok = await new Promise<boolean>(resolve => props.setDialog({ type: "confirm", message: `删除 ${target.name}？该 Agent 的配置和聊天记录将被彻底移除。`, resolve }));
+  if (!ok) return;
     
     const nextAgents = agents.filter((a: any) => a.id !== agentId);
     const nextSessions = sessions.map((session: any) => {

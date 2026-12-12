@@ -23,6 +23,15 @@ export default function DialogBox(props: Props) {
     <>
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 60 }} onClick={() => setDialog(null)}>
           <div style={{ width: 520, maxWidth: "calc(100vw - 32px)", ...cardStyle, padding: 18 }} onClick={(e) => e.stopPropagation()}>
+            {dialog.type === "confirm" && (<>
+              <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>{dialog.title || "确认"}</div>
+              <div style={{ color: "#cfcfd6", marginBottom: 14, whiteSpace: "pre-wrap" }}>{dialog.message}</div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <button style={btnStyle} onClick={() => { dialog.resolve(false); setDialog(null); }}>取消</button>
+                <button style={{ ...btnStyle, background: "rgba(120,180,255,0.18)" }} onClick={() => { dialog.resolve(true); setDialog(null); }}>{dialog.okText || "确定"}</button>
+              </div>
+            </>)}
+
             {dialog.type === "notice" && (<>
               <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>{dialog.title}</div>
               <div style={{ color: "#cfcfd6", marginBottom: 14 }}>{dialog.message}</div>

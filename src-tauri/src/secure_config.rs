@@ -174,30 +174,43 @@
     }
 
     pub fn master_key(app: &AppHandle) -> Result<[u8; 32], String> {
+        // 文件优先，keyring 仅首次迁移（Windows Credential Manager 在 dev 模式下不稳定，禁止作为唯一来源）
         let dir = local_key_dir(app)?;
         let meta_path = dir.join(MASTER_META_FILE);
+        let key_path = dir.join(MASTER_KEY_FILE);
         let source = std::fs::read_to_string(&meta_path).unwrap_or_default();
         let source = source.trim().to_string();
 
-        if source == "file" {
-            return file_master_key(app);
-        }
-        if source == "keyring" {
-            return keyring_master_key();
+        eprintln!("[config] master.key = {}", key_path.display());
+
+        // 1) 文件存在 → 永远优先
+        if key_path.exists() {
+            return read_key_file(&key_path);
         }
 
-        // 首次运行：优先系统密钥库；不可用时回退到本地 0600 master key 文件。
+        // 2) meta 声称 file 但文件丢了 → 明确报错，不静默生成新 key
+        if source == "file" {
+            return Err(format!(
+                "master.key 文件丢失（{}），无法解密已有配置；请删除 config.json 或重新输入 API",
+                key_path.display()
+            ));
+        }
+
+        // 3) 首次运行 or meta==keyring 但文件不存在 → 尝试 keyring，成功即迁移落盘
         match keyring_master_key() {
             Ok(key) => {
-                let _ = write_private(&meta_path, b"keyring");
+                write_private(&key_path, &key)?;
+                write_private(&meta_path, b"file")?;
+                eprintln!("[config] keyring master key 已迁移到本地文件，之后永久复用");
                 Ok(key)
             }
             Err(e) => {
                 eprintln!(
-                    "[config] 系统密钥库不可用（{}），回退到本地 0600 master key 文件",
+                    "[config] keyring 不可用（{}），生成新的本地 master.key（旧 config.json 如存在将无法解密）",
                     e
                 );
-                let key = file_master_key(app)?;
+                let key = random_key();
+                write_private(&key_path, &key)?;
                 write_private(&meta_path, b"file")?;
                 Ok(key)
             }

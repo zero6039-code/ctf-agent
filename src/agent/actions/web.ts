@@ -1,5 +1,6 @@
 import type { ActionCtx } from "./types";
 import { invoke } from "@tauri-apps/api/core";
+import { spotlight } from "../spotlight";
 
 export async function handleRequestWeb(ctx: ActionCtx): Promise<void> {
   const { sessionId, agentId, agent, action, postGroup, startAgentRun } = ctx;
@@ -28,8 +29,9 @@ export async function handleWebSearch(ctx: ActionCtx): Promise<void> {
   try {
     if (!(window as any).__TAURI_INTERNALS__) throw new Error("当前在浏览器调试模式，无法调用 Tauri 后端进行联网搜索。");
     const result = await invoke("web_search", { query, limit: 5 });
-    postGroup(sessionId, "leader", `搜索结果（${query}）：\n${String(result)}`, "web_result");
-    await startAgentRun(sessionId, "leader", `[WEB_SEARCH_RESULT]\nquery: ${query}\nresult:\n${String(result)}\n\n请根据搜索结果回复群聊/继续派单/输出 summary。若这是靶机 flag/取证任务，不要继续搜索答案，应该 delegate Worker 去靶机执行。`, { silentUser: true });
+      const wrapped = spotlight("web", String(result));
+    postGroup(sessionId, "leader", `搜索结果（${query}）：\n${wrapped}`, "web_result");
+    await startAgentRun(sessionId, "leader", `[WEB_SEARCH_RESULT]\nquery: ${query}\nresult:\n${wrapped}\n\n请根据搜索结果回复群聊/继续派单/输出 summary。若这是靶机 flag/取证任务，不要继续搜索答案，应该 delegate Worker 去靶机执行。`, { silentUser: true });
   } catch (e) {
     postGroup(sessionId, "leader", `联网搜索失败：${String(e)}`, "error");
     await startAgentRun(sessionId, "leader", `[WEB_SEARCH_RESULT]\nquery: ${query}\nerror: ${String(e)}\n\n请告知结果并给出替代建议。`, { silentUser: true });

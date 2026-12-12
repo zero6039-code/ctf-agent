@@ -1,4 +1,5 @@
 import type { ActionCtx } from "./types";
+import { spotlight } from "../spotlight";
 
 const HIGH_VALUE_RE = /开放|成功|可用|flag|密码|凭据|漏洞|shell|登录/i;
 const CLUE_BCAST_SEEN = new Set<string>();
@@ -17,7 +18,7 @@ export async function handleClue(ctx: ActionCtx): Promise<void> {
   if (isHV && !CLUE_BCAST_SEEN.has(hkey)) {
     CLUE_BCAST_SEEN.add(hkey);
     void startAgentRun(sessionId, "leader",
-      `[CLUE_BROADCAST]\n来源：${agentId}\n线索：${title}\n详情：${detail}\n\n评估：是否有其他 Agent 的任务因这条线索已多余？用 task_update 置 blocked 并重新 delegate 验证。`,
+      `[CLUE_BROADCAST]\n来源：${agentId}\n线索：${title}\n详情：${spotlight("clue", detail)}\n\n评估：是否有其他 Agent 的任务因这条线索已多余？用 task_update 置 blocked 并重新 delegate 验证。`,
       { silentUser: true });
   }
   await startAgentRun(sessionId, agentId, `[SYSTEM] 你提供的线索已被成功记录入库。请继续执行当前任务（run_shell / report 等）。`, { silentUser: true });

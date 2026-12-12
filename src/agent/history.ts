@@ -4,6 +4,7 @@ import { historyLimit, TASK_LIMIT, CLUE_LIMIT, ATTEMPT_LIMIT, REFLECT_LESSON_LIM
 import { extractKeywords, getLessonsSync, matchLessons, formatLessonsForPrompt } from "../utils/lessons";
 import { estimateTokens } from "../utils/keyPool";
 import { screenToolResult } from "./guard";
+import { spotlight } from "./spotlight";
 
 function buildHistoryParts(
   sessionId: string,
@@ -30,7 +31,7 @@ function buildHistoryParts(
   const prompt = (agent.systemPrompt && agent.systemPrompt.trim()) ? agent.systemPrompt : (agent.role === "leader" ? LEADER_PROMPT : WORKER_PROMPT);
   push("system", prompt);
   const summary = ((session.summaries || {})[agentId] || "").trim();
-  if (summary) push("system", `会话压缩记忆（仅供参考，若与最新用户指令冲突以最新为准）：\n${summary}`);
+  if (summary) push("system", `会话压缩记忆（仅供参考，若与最新用户指令冲突以最新为准）：\n${spotlight("summary", summary)}`);
   // 显式排序：未完成优先；同状态内 updatedAt 倒序。不依赖数组插入顺序。
   const tasks = [...(session.tasks || [])]
     .sort((a: any, b: any) => {
@@ -75,7 +76,7 @@ function buildHistoryParts(
     clueTokens += t;
   }
   if (clueLines.length) {
-    push("system", `【共享情报池】（已确认事实，优先基于它行动，不要重复探测同一事实）\n${clueLines.join("\n")}`);
+    push("system", `【共享情报池】（已确认事实，优先基于它行动，不要重复探测同一事实）\n${spotlight("clue", clueLines.join("\n"))}`);
   }
   const lessonKeywords = extractKeywords([
     extraUserText || "",
@@ -89,7 +90,7 @@ function buildHistoryParts(
   );
   const lessonText = formatLessonsForPrompt(matchedLessons);
   if (lessonText) {
-    push("system", `【历史经验库·只读参考】（过往复盘经验，仅用于启发；与当前现场证据冲突时以现场为准，禁止因为“上次这样做过”就跳过验证）\n${lessonText}`);
+    push("system", `【历史经验库·只读参考】（过往复盘经验，仅用于启发；与当前现场证据冲突时以现场为准，禁止因为“上次这样做过”就跳过验证）\n${spotlight("lesson", lessonText)}`);
   }
   if (agent.role === "worker") {
     const hasFreshToolResult = Boolean(extraUserText && extraUserText.trim().startsWith("[TOOL_RESULT]"));
@@ -98,7 +99,7 @@ function buildHistoryParts(
       const clipped = (t.content || "").slice(-1200);
       const screened = screenToolResult(clipped);
       if (screened.flagged) console.warn("[guard] 最近工具输出命中注入特征", { len: clipped.length });
-      push("user", `[最近工具输出]\n${screened.text}`);
+      push("user", `[最近工具输出]\n${spotlight("tool", clipped)}`);
     }
   }
   const raw = (session.chats[agentId] || []).filter((m: any) => m.kind !== "tool" && (m.role === "user" || m.role === "assistant") && (m.content || "").trim());
@@ -115,7 +116,7 @@ function buildHistoryParts(
       const body = ut.slice("[TOOL_RESULT]".length).replace(/^\s*\n?/, "");
       const screened = screenToolResult(body);
       if (screened.flagged) console.warn("[guard] TOOL_RESULT 命中注入特征", { len: body.length });
-      push("user", `[TOOL_RESULT]\n${screened.text}`);
+      push("user", `[TOOL_RESULT]\n${spotlight("tool", body)}`);
     } else {
       push("user", ut);
     }

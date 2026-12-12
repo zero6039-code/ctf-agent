@@ -44,3 +44,8 @@ force_*.sh
 # scan artifacts
 telnet.py
 *.bak*
+
+# shell 误创建中文文件（cat -n 多文件 / heredoc 拆词产物）
+/加密落盘
+/按关键词检索注入。
+/清洗去重

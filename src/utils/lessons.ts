@@ -238,6 +238,20 @@ export async function confirmPendingLessons(approvedIds: string[]): Promise<Less
   return merged;
 }
 
+export function loadPendingLessons(): Lesson[] {
+  try {
+    const raw = localStorage.getItem(PENDING_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch { return []; }
+}
+
+export function rejectPendingLessons(ids: string[]): Lesson[] {
+  const pending = loadPendingLessons();
+  const remaining = pending.filter((l) => !ids.includes(l.id));
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(remaining)); } catch {}
+  return remaining;
+}
+
 /** @deprecated 兼容旧调用：不再直接落盘，自动转入待确认区。 */
 export async function recordLessons(incoming: any[]): Promise<Lesson[]> {
   await stageLessons(incoming);

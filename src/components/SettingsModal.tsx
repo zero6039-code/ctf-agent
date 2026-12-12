@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ensureLessonsLoaded, type Lesson } from "../utils/lessons";
+import { ensureLessonsLoaded, loadPendingLessons, rejectPendingLessons, confirmPendingLessons, type Lesson } from "../utils/lessons";
 import type { Agent, ExecMode, DockerNetwork, WorkspaceMount } from "../types";
 import { LEADER_PROMPT, WORKER_PROMPT } from "../prompts";
 import { cardStyle, btnStyle, inputStyle } from "../styles";
@@ -44,9 +44,13 @@ export default function SettingsModal(props: Props) {
   const [testingModels, setTestingModels] = useState<Record<string, boolean>>({});
   const [availableModels, setAvailableModels] = useState<Record<string, string[]>>({});
   const [lessons, setLessons] = useState<Lesson[]>([]);
+  const [pendingLessons, setPendingLessons] = useState<Lesson[]>([]);
+  const [selectedPendingIds, setSelectedPendingIds] = useState<Set<string>>(new Set());
   useEffect(() => {
     if (!isSettingsOpen) return;
     void ensureLessonsLoaded().then(setLessons);
+  setPendingLessons(loadPendingLessons());
+  setSelectedPendingIds(new Set());
   }, [isSettingsOpen]);
   if (!isSettingsOpen) return null;
 
@@ -171,6 +175,69 @@ export default function SettingsModal(props: Props) {
           </div>
 
           <div style={{ ...cardStyle, padding: 14, marginBottom: 14, background: "rgba(255,255,255,0.03)" }}>
+            {pendingLessons.length > 0 && (
+              <div style={{ ...cardStyle, padding: 14, marginBottom: 14, background: "rgba(255,170,60,0.08)", border: "1px solid rgba(255,170,60,0.35)" }}>
+                <div style={{ fontWeight: 600, marginBottom: 6, color: "#ffb95a" }}>
+                  ⚠️ 待确认经验（{pendingLessons.length} 条，未经人工审核不注入上下文）
+                </div>
+                <div style={{ fontSize: 11, color: "#a8a8b3", marginBottom: 8, lineHeight: 1.5 }}>
+                  新增经验需在此确认后才写入持久化库并参与检索；拒绝的条目从 pending 移除。
+                </div>
+                <ul style={{ maxHeight: 220, overflowY: "auto", paddingLeft: 0, listStyle: "none", fontSize: 12, lineHeight: 1.6, margin: 0 }}>
+                  {pendingLessons.map((l) => (
+                    <li key={l.id} style={{ marginBottom: 6, display: "flex", gap: 6, alignItems: "flex-start" }}>
+                      <input type="checkbox"
+                        checked={selectedPendingIds.has(l.id)}
+                        onChange={(ev) => {
+                          const next = new Set(selectedPendingIds);
+                          if (ev.target.checked) next.add(l.id); else next.delete(l.id);
+                          setSelectedPendingIds(next);
+                        }}
+                        style={{ marginTop: 3 }} />
+                      <span><b>[{l.category}]</b> {l.lesson}
+                        {l.whenToUse ? `（适用：${l.whenToUse}）` : ""}
+                        {l.reusablePattern ? `｜模式：${l.reusablePattern}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                  <button style={{ ...btnStyle, padding: "3px 10px", fontSize: 11 }}
+                    onClick={async () => {
+                      const ids = Array.from(selectedPendingIds);
+                      if (!ids.length) return;
+                      await confirmPendingLessons(ids);
+                      setPendingLessons(loadPendingLessons());
+                      setSelectedPendingIds(new Set());
+                      const fresh = await ensureLessonsLoaded();
+                      setLessons([...fresh]);
+                    }}
+                    disabled={selectedPendingIds.size === 0}>
+                    确认选中（{selectedPendingIds.size}）
+                  </button>
+                  <button style={{ ...btnStyle, padding: "3px 10px", fontSize: 11, background: "rgba(120,220,150,0.18)" }}
+                    onClick={async () => {
+                      await confirmPendingLessons(pendingLessons.map((l) => l.id));
+                      setPendingLessons(loadPendingLessons());
+                      setSelectedPendingIds(new Set());
+                      const fresh = await ensureLessonsLoaded();
+                      setLessons([...fresh]);
+                    }}>
+                    全部确认（{pendingLessons.length}）
+                  </button>
+                  <button style={{ ...btnStyle, padding: "3px 10px", fontSize: 11, color: "#ff8a8a" }}
+                    onClick={() => {
+                      const ids = selectedPendingIds.size ? Array.from(selectedPendingIds) : pendingLessons.map((l) => l.id);
+                      if (!ids.length) return;
+                      rejectPendingLessons(ids);
+                      setPendingLessons(loadPendingLessons());
+                      setSelectedPendingIds(new Set());
+                    }}>
+                    {selectedPendingIds.size ? `拒绝选中（${selectedPendingIds.size}）` : "全部拒绝"}
+                  </button>
+                </div>
+              </div>
+            )}
             <div style={{ fontWeight: 600, marginBottom: 8 }}>执行环境 / 沙盒模式</div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
               <div>

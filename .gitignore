@@ -43,3 +43,4 @@ force_*.sh
 
 # scan artifacts
 telnet.py
+*.bak*

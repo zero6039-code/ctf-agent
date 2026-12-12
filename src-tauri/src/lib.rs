@@ -1,5 +1,6 @@
 use tauri::{AppHandle, Manager};
 mod secure_config;
+mod interactive;
 mod models;
 mod sandbox;
 mod commands;
@@ -60,6 +61,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+        interactive::connect_start,
+        interactive::connect_send,
+        interactive::connect_recv,
+        interactive::connect_stop,
             commands::lessons::log_security_event,
             commands::ai::call_ai_agent,
             commands::ai::summarize_text,

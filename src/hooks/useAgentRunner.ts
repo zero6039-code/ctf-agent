@@ -308,6 +308,10 @@ export function useAgentRunner(props: any) {
       else if (type === "request_install") friendly = `我需要安装工具：${String(action.tool || "").trim()}（已向指挥官申请，等待你确认）`;
       else if (type === "claim_task") friendly = `我来领取这个任务：${String(action.task_id || "").trim()}`;
       else if (type === "clue") friendly = `发现关键线索：[${String(action.title || "").trim()}] - ${String(action.detail || "").trim()}`;
+      else if (type === "connect_start") friendly = `建立 TCP 连接 ${String(action.host || "")}:${String(action.port || "")}（conn_id=${String(action.conn_id || "")}）`;
+      else if (type === "connect_send") friendly = `向 ${String(action.conn_id || "")} 发送数据（${String(action.data || "").length} 字符）`;
+      else if (type === "connect_recv") friendly = `读取 ${String(action.conn_id || "")} 的输出`;
+      else if (type === "connect_stop") friendly = `关闭连接 ${String(action.conn_id || "")}`;
       if (friendly) { const finalDisplay = (thought ? thought + "\n\n" : "") + friendly; updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: finalDisplay, rawContent: content })); }
     }
 
@@ -376,6 +380,26 @@ export function useAgentRunner(props: any) {
     }
 
     if (type === "request_install" && (agent?.role === "worker" || agent?.role === "leader")) {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "connect_start" && agent?.role === "worker") {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "connect_send" && agent?.role === "worker") {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "connect_recv" && agent?.role === "worker") {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "connect_stop" && agent?.role === "worker") {
       await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
       return;
     }

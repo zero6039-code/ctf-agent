@@ -26,5 +26,6 @@ export function toolsPromptBlock(): string {
     `Python 库可用：${AVAILABLE_PY_LIBS.join(", ")}。Python 版本 3.14，telnetlib 已移除，禁止 import。`,
     `impacket 系列命令名带 .py 后缀（如 smbclient.py / lookupsid.py / samrdump.py / psexec.py / wmiexec.py / secretsdump.py），不是 impacket-smbclient；不要在 python3 里 import impacket（pipx 隔离，不在系统 python3 里）。`,
     `规则：禁止申请安装上述任何工具；禁止使用不可用工具；所有操作必须通过 run_shell 执行，命令必须自带 timeout。`,
+    `交互式远程服务（PWN/MISC）请用 connect_start/connect_send/connect_recv/connect_stop 保持 TCP 会话，不要用 nc 一次性盲发。`,
   ].join("\n");
 }

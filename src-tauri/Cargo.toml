@@ -24,7 +24,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.13.5", features = ["json", "stream"] }
 futures-util = "0.3.34"
-tokio = { version = "1", features = ["process", "io-util", "time", "macros", "rt"] }
+tokio = { version = "1", features = ["process", "io-util", "time", "macros", "rt", "net"] }
 urlencoding = "2"
 
 aes-gcm = "0.10"

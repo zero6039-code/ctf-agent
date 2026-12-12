@@ -69,7 +69,7 @@ export const WORKER_ACTION_SCHEMA = {
     thought: { type: "string", description: "2-5 行中文思考" },
     action: {
       type: "string",
-      enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task", "search_kb", "inspect_attempt"],
+      enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task", "search_kb", "inspect_attempt", "connect_start", "connect_send", "connect_recv", "connect_stop"],
     },
     command: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }], description: "单条命令，或数组（侦察类并行批量，逐条独立执行、失败不阻断）" },
     title: { type: "string" },
@@ -82,10 +82,18 @@ export const WORKER_ACTION_SCHEMA = {
     tool: { type: "string" },
     reason: { type: "string" },
     task_id: { type: "string" },
+    conn_id: { type: "string" },
+    host: { type: "string" },
+    port: { anyOf: [{ type: "string" }, { type: "number" }] },
+    data: { type: "string" },
+    timeout_ms: { anyOf: [{ type: "string" }, { type: "number" }] },
+    append_newline: { type: "string", enum: ["true", "false", ""] },
+    banner_wait_ms: { anyOf: [{ type: "string" }, { type: "number" }] },
   },
   required: [
     "thought", "action", "command", "title", "detail", "content",
     "outcome", "evidence", "next", "query", "tool", "reason", "task_id",
+    "conn_id", "host", "port", "data", "timeout_ms", "append_newline", "banner_wait_ms",
   ],
 };
 
@@ -171,5 +179,21 @@ export const WORKER_TOOLS: AgentToolDef[] = [
   }, ["tool", "reason", "command"]),
   fnTool("message", "群聊沟通或求助；不能代替执行/汇报。", { content: S() }, ["content"]),
   fnTool("claim_task", "领取任务板上已有的任务；收到派单时不要使用。", { task_id: S() }, ["task_id"]),
+  fnTool("connect_start", "建立并保持 TCP 连接（PWN/MISC 交互服务），返回 banner 后会话常驻。", {
+    conn_id: S("连接标识，后续 send/recv/stop 都引用它"),
+    host: S(),
+    port: { type: "number", minimum: 1, maximum: 65535 },
+    banner_wait_ms: { type: "number", minimum: 0, maximum: 5000, description: "建立后等待 banner 的毫秒数，默认 500" },
+  }, ["conn_id", "host", "port"]),
+  fnTool("connect_send", "向已建立的连接发送数据（默认自动追加换行）。", {
+    conn_id: S(),
+    data: S("要发送的内容；需要原始字节时用 \\xNN 表达"),
+    append_newline: { type: "boolean", description: "默认 true" },
+  }, ["conn_id", "data"]),
+  fnTool("connect_recv", "非阻塞读取连接输出；超时返回已缓存数据或 timed_out=true。", {
+    conn_id: S(),
+    timeout_ms: { type: "number", minimum: 100, maximum: 30000, description: "默认 2000" },
+  }, ["conn_id"]),
+  fnTool("connect_stop", "关闭连接释放资源。", { conn_id: S() }, ["conn_id"]),
 ];
 

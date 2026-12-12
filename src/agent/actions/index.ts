@@ -10,6 +10,7 @@ import { handlePlan, handleTaskUpdate, handleClaimTask } from "./task";
 import { handleDelegate, handleDelegateBatch } from "./delegate";
 import { handleSearchKb } from "./kb";
 import { handleInspectAttempt } from "./inspect_attempt";
+import { handleConnectStart, handleConnectSend, handleConnectRecv, handleConnectStop } from "./connect";
 import { effectiveCapabilities, validateCapabilities } from "../capabilities";
 import type { Capabilities } from "../../types";
 
@@ -19,6 +20,10 @@ const CAP_REQUIRED: Record<string, (keyof Capabilities)[]> = {
   clue:        ["accessSensitive"],
   run_shell:   ["accessSensitive"],
   search_kb:   ["readUntrusted"],
+  connect_start: ["outboundNetwork"],
+  connect_send:  ["outboundNetwork"],
+  connect_recv:  ["outboundNetwork"],
+  connect_stop:  ["outboundNetwork"],
 };
 
 export async function dispatchAction(ctx: ActionCtx): Promise<boolean> {
@@ -61,6 +66,10 @@ export async function dispatchAction(ctx: ActionCtx): Promise<boolean> {
     case "delegate_batch": await handleDelegateBatch(ctx); return true;
     case "search_kb":      await handleSearchKb(ctx); return true;
     case "inspect_attempt":await handleInspectAttempt(ctx); return true;
+    case "connect_start":  await handleConnectStart(ctx); return true;
+    case "connect_send":   await handleConnectSend(ctx);  return true;
+    case "connect_recv":   await handleConnectRecv(ctx);  return true;
+    case "connect_stop":   await handleConnectStop(ctx);  return true;
     default: return false;
   }
 }

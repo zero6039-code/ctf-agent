@@ -1,0 +1,124 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { ActionCtx } from "./types";
+
+const clip = (s: string, head = 2000, tail = 10000) =>
+  s.length > head + tail ? s.slice(0, head) + "\n...[truncated]...\n" + s.slice(-tail) : s;
+
+const parsePort = (v: any): number | null => {
+  const n = typeof v === "number" ? v : Number(String(v ?? "").trim());
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : null;
+};
+
+const parseMs = (v: any, def: number): number => {
+  const n = typeof v === "number" ? v : Number(String(v ?? "").trim());
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 30_000) : def;
+};
+
+export async function handleConnectStart(ctx: ActionCtx): Promise<void> {
+  const { sessionId, agentId, action, postGroup, startAgentRun } = ctx;
+  const connId = String(action.conn_id || "").trim();
+  const host = String(action.host || "").trim();
+  const port = parsePort(action.port);
+  if (!connId || !host || !port) {
+    postGroup(sessionId, "system", "[connect_start] 参数非法：需要 conn_id / host / port(1-65535)", "error");
+    await startAgentRun(sessionId, agentId,
+      `[TOOL_RESULT]\nconnect_start 失败：conn_id/host/port 缺失或非法。请重新调用，port 必须 1-65535。`,
+      { silentUser: true });
+    return;
+  }
+  postGroup(sessionId, agentId, `建立 TCP 连接 ${host}:${port}（conn_id=${connId}）...`, "run_shell");
+  try {
+    const bannerWait = parseMs(action.banner_wait_ms, 500);
+    const res = await invoke<{ conn_id: string; banner: string }>("connect_start", {
+      sessionId, agentId, connId, host, port, bannerWaitMs: bannerWait,
+    });
+    const banner = clip(res.banner || "");
+    postGroup(sessionId, agentId, `已连接 ${host}:${port}，banner:\n${banner || "(无)"}`, "tool_result");
+    await startAgentRun(sessionId, agentId,
+      `[TOOL_RESULT]\nconnect_start ok\nconn_id=${connId}\nhost=${host}:${port}\nbanner:\n${banner || "(无)"}\n\n下一步：connect_send 发数据 / connect_recv 读输出 / connect_stop 关闭。不要用 run_shell 里的 nc 重复建立连接。`,
+      { silentUser: true });
+  } catch (e: any) {
+    const msg = String(e?.message || e || "unknown");
+    postGroup(sessionId, "system", `[connect_start] 失败：${msg}`, "error");
+    await startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nconnect_start 失败：${msg}`, { silentUser: true });
+  }
+}
+
+export async function handleConnectSend(ctx: ActionCtx): Promise<void> {
+  const { sessionId, agentId, action, postGroup, startAgentRun } = ctx;
+  const connId = String(action.conn_id || "").trim();
+  const data = String(action.data ?? "");
+  if (!connId) {
+    postGroup(sessionId, "system", "[connect_send] conn_id 缺失", "error");
+    await startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nconnect_send 失败：conn_id 缺失`, { silentUser: true });
+    return;
+  }
+  const appendNewline = String(action.append_newline ?? "true").toLowerCase() !== "false";
+  try {
+    const n = await invoke<number>("connect_send", {
+      sessionId, agentId, connId, data, appendNewline,
+    });
+    const shown = clip(data, 500, 500);
+    postGroup(sessionId, agentId, `已发送 ${n} 字节到 ${connId}：${shown.replace(/\n/g, "\\n")}`, "tool_result");
+    await startAgentRun(sessionId, agentId,
+      `[TOOL_RESULT]\nconnect_send ok\nconn_id=${connId}\nbytes_sent=${n}\nnext: 用 connect_recv 读取响应（timeout_ms 默认 2000）。`,
+      { silentUser: true });
+  } catch (e: any) {
+    const msg = String(e?.message || e || "unknown");
+    postGroup(sessionId, "system", `[connect_send] 失败：${msg}`, "error");
+    await startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nconnect_send 失败：${msg}`, { silentUser: true });
+  }
+}
+
+export async function handleConnectRecv(ctx: ActionCtx): Promise<void> {
+  const { sessionId, agentId, action, postGroup, startAgentRun } = ctx;
+  const connId = String(action.conn_id || "").trim();
+  if (!connId) {
+    postGroup(sessionId, "system", "[connect_recv] conn_id 缺失", "error");
+    await startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nconnect_recv 失败：conn_id 缺失`, { silentUser: true });
+    return;
+  }
+  try {
+    const timeoutMs = parseMs(action.timeout_ms, 2000);
+    const res = await invoke<{ data: string; bytes: number; timed_out: boolean; closed: boolean }>(
+      "connect_recv",
+      { sessionId, agentId, connId, timeoutMs },
+    );
+    const out = clip(res.data || "");
+    const status = res.closed ? "CLOSED" : res.timed_out ? "TIMEOUT" : "OK";
+    postGroup(sessionId, agentId, `[${connId}] ${status} bytes=${res.bytes}\n${out || "(无输出)"}`, "tool_result");
+    const hint = res.closed
+      ? "连接已关闭，如需继续请重新 connect_start。"
+      : res.timed_out
+        ? "本次无新输出（超时）。可稍后再次 connect_recv，或 connect_send 触发服务端响应。"
+        : "请根据输出决定下一步：connect_send / connect_recv / connect_stop / report。";
+    await startAgentRun(sessionId, agentId,
+      `[TOOL_RESULT]\nconnect_recv status=${status}\nconn_id=${connId}\nbytes=${res.bytes}\ntimed_out=${res.timed_out}\nclosed=${res.closed}\noutput:\n${out || "(无)"}\n\n${hint}`,
+      { silentUser: true });
+  } catch (e: any) {
+    const msg = String(e?.message || e || "unknown");
+    postGroup(sessionId, "system", `[connect_recv] 失败：${msg}`, "error");
+    await startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nconnect_recv 失败：${msg}`, { silentUser: true });
+  }
+}
+
+export async function handleConnectStop(ctx: ActionCtx): Promise<void> {
+  const { sessionId, agentId, action, postGroup, startAgentRun } = ctx;
+  const connId = String(action.conn_id || "").trim();
+  if (!connId) {
+    postGroup(sessionId, "system", "[connect_stop] conn_id 缺失", "error");
+    await startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nconnect_stop 失败：conn_id 缺失`, { silentUser: true });
+    return;
+  }
+  try {
+    await invoke<void>("connect_stop", { sessionId, agentId, connId });
+    postGroup(sessionId, agentId, `已关闭连接 ${connId}`, "tool_result");
+    await startAgentRun(sessionId, agentId,
+      `[TOOL_RESULT]\nconnect_stop ok\nconn_id=${connId} 已释放。请继续下一步任务。`,
+      { silentUser: true });
+  } catch (e: any) {
+    const msg = String(e?.message || e || "unknown");
+    postGroup(sessionId, "system", `[connect_stop] 失败：${msg}`, "error");
+    await startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nconnect_stop 失败：${msg}`, { silentUser: true });
+  }
+}

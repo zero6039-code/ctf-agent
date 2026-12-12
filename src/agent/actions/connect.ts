@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ActionCtx } from "./types";
 
+const RECV_TIMEOUT_COUNT: Record<string, number> = {}; // RECV_LOOP_GUARD
+
 const clip = (s: string, head = 2000, tail = 10000) =>
   s.length > head + tail ? s.slice(0, head) + "\n...[truncated]...\n" + s.slice(-tail) : s;
 
@@ -95,11 +97,23 @@ export async function handleConnectRecv(ctx: ActionCtx): Promise<void> {
     const out = clip(res.data || "");
     const status = res.closed ? "CLOSED" : res.timed_out ? "TIMEOUT" : "OK";
     postGroup(sessionId, agentId, `[${connId}] ${status} bytes=${res.bytes}\n${out || "(无输出)"}`, "tool_result");
-    const hint = res.closed
-      ? "连接已关闭，如需继续请重新 connect_start。"
-      : res.timed_out
-        ? "本次无新输出（超时）。可稍后再次 connect_recv，或 connect_send 触发服务端响应。"
-        : "请根据输出决定下一步：connect_send / connect_recv / connect_stop / report。";
+    const key = `${sessionId}:${agentId}:${connId}`;
+    let hint: string;
+    if (res.closed) {
+      RECV_TIMEOUT_COUNT[key] = 0;
+      hint = "连接已关闭。若任务完成请 report；需要继续请重新 connect_start（新 conn_id）。";
+    } else if (res.timed_out) {
+      RECV_TIMEOUT_COUNT[key] = (RECV_TIMEOUT_COUNT[key] || 0) + 1;
+      const n = RECV_TIMEOUT_COUNT[key];
+      if (n >= 2) {
+        hint = `【RECV_LOOP_GUARD】连续 ${n} 次 recv 超时，禁止继续 connect_recv。下一步只能三选一：\n1) connect_send 发送**不同数据**（不能重发上次内容）\n2) connect_stop 关闭连接\n3) report 汇报当前状态（含已收数据）`;
+      } else {
+        hint = "本次无输出。下一步必须 connect_send 发**新数据**触发响应，或 connect_stop 关闭；禁止连续 connect_recv。";
+      }
+    } else {
+      RECV_TIMEOUT_COUNT[key] = 0;
+      hint = "已收到服务端响应。根据 output 决定下一步：需要更多数据用 connect_send 发新命令；完成则 connect_stop 或 report。";
+    }
     await startAgentRun(sessionId, agentId,
       `[TOOL_RESULT]\nconnect_recv status=${status}\nconn_id=${connId}\nbytes=${res.bytes}\ntimed_out=${res.timed_out}\nclosed=${res.closed}\noutput:\n${out || "(无)"}\n\n${hint}`,
       { silentUser: true });
@@ -120,6 +134,7 @@ export async function handleConnectStop(ctx: ActionCtx): Promise<void> {
   }
   try {
     await invoke<void>("connect_stop", { sessionId, agentId, connId });
+    delete RECV_TIMEOUT_COUNT[`${sessionId}:${agentId}:${connId}`];
     postGroup(sessionId, agentId, `已关闭连接 ${connId}`, "tool_result");
     await startAgentRun(sessionId, agentId,
       `[TOOL_RESULT]\nconnect_stop ok\nconn_id=${connId} 已释放。请继续下一步任务。`,

@@ -254,6 +254,46 @@ export function useListeners(props: any) {
     return () => { unlisten.then((f) => f()); };
   }, []);
 
+  // interactive_output: connect_* 持久会话服务端主动推送的实时数据
+  // 不唤醒模型（避免循环），仅追加到 UI，模型下次 connect_recv 仍能从 buffer 立即读到
+  useEffect(() => {
+    if (!(window as any).__TAURI_INTERNALS__) return;
+    const unlisten = listen("interactive_output", (event) => {
+      const p = (event.payload || {}) as any;
+      const { session_id, agent_id, conn_id, chunk } = p;
+      if (!session_id || !agent_id || !conn_id || !chunk) return;
+      setSessions((prev: any) => prev.map((session: any) => {
+        if (session.id !== session_id) return session;
+        const chats = { ...(session.chats || {}) };
+        const agentChat = [...(chats[agent_id] || [])];
+        // 找最近 3s 内同 conn_id 的 live 消息，聚合 chunk；否则新建
+        let idx = -1;
+        for (let i = agentChat.length - 1; i >= 0; i--) {
+          const m = agentChat[i];
+          if (m && m.connId === conn_id && m.live && (Date.now() - (m.timestamp || 0)) < 3000) { idx = i; break; }
+        }
+        if (idx === -1) {
+          agentChat.push({
+            role: "assistant",
+            kind: "tool",
+            timestamp: Date.now(),
+            content: `[${conn_id} 实时] ${chunk}`,
+            connId: conn_id,
+            live: true,
+          });
+        } else {
+          const m = { ...agentChat[idx] };
+          m.content = (m.content || "") + chunk;
+          m.timestamp = Date.now();
+          agentChat[idx] = m;
+        }
+        chats[agent_id] = agentChat;
+        return { ...session, chats };
+      }));
+    });
+    return () => { unlisten.then((f) => f()); };
+  }, []);
+
   // 学习供应商响应头里的真实 TPM 上限 / 剩余额度，覆盖 providers.ts 的静态预算。
   useEffect(() => {
     if (!(window as any).__TAURI_INTERNALS__) return;

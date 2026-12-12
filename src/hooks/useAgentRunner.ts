@@ -321,6 +321,19 @@ export function useAgentRunner(props: any) {
       if (friendly) { const finalDisplay = (thought ? thought + "\n\n" : "") + friendly; updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: finalDisplay, rawContent: content })); }
     }
 
+    // RECV_HARD_BLOCK: 同 agent 同 conn_id 在 5s 内连续 connect_recv 直接阻断
+    if (type === "connect_recv") {
+      const cid = String(action.conn_id || "");
+      const recvKey = `recv-block:${sessionId}:${agentId}:${cid}`;
+      const lastTs = handledActionsRef.current[recvKey] || 0;
+      const now = Date.now();
+      if (now - lastTs < 5000) {
+        postGroup(sessionId, "system", `[RECV_HARD_BLOCK] ${cid} 在 5 秒内已 recv 过，禁止重复 recv。下一步必须 connect_send（不同数据）/ connect_stop / report。`, "error", agentId);
+        return;
+      }
+      handledActionsRef.current[recvKey] = now;
+    }
+
     const actionKey = `${sessionId}:${agentId}:${type}:${(action as any).__actionId ?? "anon"}`;
     const nowTs = Date.now();
     const prevTs = handledActionsRef.current[actionKey] || 0;

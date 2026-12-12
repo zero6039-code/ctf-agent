@@ -182,6 +182,15 @@ pub struct StreamPayload {
 }
 
 #[derive(Clone, Serialize)]
+pub struct InteractiveOutputPayload {
+    pub session_id: String,
+    pub agent_id: String,
+    pub conn_id: String,
+    pub chunk: String,
+    pub bytes: usize,
+}
+
+#[derive(Clone, Serialize)]
 pub struct ToolLogPayload {
     pub agent_id: String,
     pub session_id: String,

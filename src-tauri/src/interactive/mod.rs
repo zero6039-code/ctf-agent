@@ -1,4 +1,5 @@
 pub mod gdb;
+use tauri::{Emitter, Manager};
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -32,6 +33,7 @@ fn now_ms() -> u64 {
 
 #[tauri::command]
 pub async fn connect_start(
+    app: tauri::AppHandle,
     session_id: String, agent_id: String, conn_id: String,
     host: String, port: u16, banner_wait_ms: Option<u64>,
 ) -> Result<OpenOut, String> {
@@ -48,15 +50,27 @@ pub async fn connect_start(
     let closed = Arc::new(AtomicBool::new(false));
 
     let (buf2, cl2) = (buffer.clone(), closed.clone());
+    let (sid_c, aid_c, cid_c, app_c) = (session_id.clone(), agent_id.clone(), conn_id.clone(), app.clone());
     tauri::async_runtime::spawn(async move {
         let mut tmp = [0u8; 4096];
         loop {
             match reader.read(&mut tmp).await {
                 Ok(0) => { cl2.store(true, Ordering::Relaxed); break; }
                 Ok(n) => {
-                    let mut b = buf2.lock().unwrap();
-                    b.extend(&tmp[..n]);
-                    while b.len() > 256 * 1024 { b.pop_front(); }
+                    let bytes = n;
+                    let text = String::from_utf8_lossy(&tmp[..n]).to_string();
+                    {
+                        let mut b = buf2.lock().unwrap();
+                        b.extend(&tmp[..n]);
+                        while b.len() > 256 * 1024 { b.pop_front(); }
+                    }
+                    let _ = app_c.emit("interactive_output", crate::models::InteractiveOutputPayload {
+                        session_id: sid_c.clone(),
+                        agent_id: aid_c.clone(),
+                        conn_id: cid_c.clone(),
+                        chunk: text,
+                        bytes,
+                    });
                 }
                 Err(_) => { cl2.store(true, Ordering::Relaxed); break; }
             }

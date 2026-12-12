@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
+use std::sync::OnceLock;
 
 #[derive(Deserialize, Serialize, Clone)]
 pub struct KbItem {
@@ -224,16 +225,39 @@ fn write_atomic<P: AsRef<std::path::Path>>(path: P, data: impl AsRef<[u8]>) -> s
     Ok(())
 }
 
+struct KbIndex {
+    items: Vec<KbItem>,
+    docs: Vec<(String, String, String)>,
+}
+
+static KB: OnceLock<KbIndex> = OnceLock::new();
+
+fn kb_index(app: &tauri::AppHandle) -> Result<&'static KbIndex, String> {
+    if let Some(k) = KB.get() { return Ok(k); }
+    let dir = app.path().resource_dir().map_err(|e| e.to_string())?;
+    let path = dir.join("resources/kb.json");
+    let data = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let items: Vec<KbItem> = serde_json::from_str(&data).unwrap_or_default();
+    let docs = items.iter()
+        .map(|i| (i.cat.to_lowercase(), i.desc.to_lowercase(), i.when.to_lowercase()))
+        .collect();
+    Ok(KB.get_or_init(|| KbIndex { items, docs }))
+}
+
 #[tauri::command]
 pub fn search_kb(app: tauri::AppHandle, query: String) -> Result<Vec<KbItem>, String> {
-    let path = app.path().resource_dir().unwrap().join("resources/kb.json");
-    let data = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let mut list: Vec<KbItem> = serde_json::from_str(&data).unwrap_or_default();
-    // 合并用户可写 KB（promote_lesson_to_kb 写入）；lesson 来源降权由调用方处理
+    let base = kb_index(&app)?;
+    let mut list = base.items.clone();
+    let mut docs = base.docs.clone();
+
+    // 合并用户可写 KB（promote_lesson_to_kb 写入）；user_kb 每次读，避免缓存导致新条目搜不到
     if let Ok(dir) = app.path().app_data_dir() {
         let up = dir.join("user_kb.json");
         if let Ok(s) = std::fs::read_to_string(&up) {
-            if let Ok(mut u) = serde_json::from_str::<Vec<KbItem>>(&s) { list.append(&mut u); }
+            if let Ok(mut u) = serde_json::from_str::<Vec<KbItem>>(&s) {
+                docs.extend(u.iter().map(|i| (i.cat.to_lowercase(), i.desc.to_lowercase(), i.when.to_lowercase())));
+                list.append(&mut u);
+            }
         }
     }
 
@@ -241,9 +265,6 @@ pub fn search_kb(app: tauri::AppHandle, query: String) -> Result<Vec<KbItem>, St
     let signals = extract_precise_signals(&query);
     if terms.is_empty() && signals.is_empty() { return Ok(vec![]); }
 
-    let docs: Vec<(String, String, String)> = list.iter()
-        .map(|i| (i.cat.to_lowercase(), i.desc.to_lowercase(), i.when.to_lowercase()))
-        .collect();
     let idf = compute_idf(&docs, &terms);
 
     let mut scored: Vec<(f64, KbItem)> = list.into_iter().enumerate().map(|(idx, item)| {

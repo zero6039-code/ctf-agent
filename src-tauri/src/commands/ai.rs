@@ -141,6 +141,15 @@ pub async fn call_ai_agent(
                     success = Some((res, strategy));
                     break;
                 }
+                // 失败响应（含 429）也发 rate_limit，供前端学习限速头。
+                // 必须在 text() 消费 res 之前 emit，否则 headers 丢失。
+                let mut hasher = sha2::Sha256::new();
+                hasher.update(api_key.as_bytes());
+                let key_id = hex::encode(&hasher.finalize()[..4]);
+                let _ = app.emit(
+                    "rate_limit",
+                    rate_limit_payload(&res, &agent_id, &session_id, &key_id),
+                );
                 let body_text = res.text().await.unwrap_or_default();
                 last_error = format!("API 返回错误: {}", body_text);
                 if matches!(status.as_u16(), 400 | 422) {
@@ -243,14 +252,20 @@ pub async fn summarize_text(
         .send()
         .await
         .map_err(|e| format!("网络请求失败: {}", e))?;
-    let status = res.status();
-    if !status.is_success() {
-        let body_text = res.text().await.unwrap_or_default();
-        return Err(format!("API 返回错误: {}", body_text));
-    }
     let mut hasher = sha2::Sha256::new();
     hasher.update(api_key.as_bytes());
     let key_id = hex::encode(&hasher.finalize()[..4]);
+
+    let status = res.status();
+    if !status.is_success() {
+        // 429 也发事件，retry_after 由 rate_limit_payload 映射进 reset_ms
+        let _ = app.emit(
+            "rate_limit",
+            rate_limit_payload(&res, &agent_id, &session_id, &key_id),
+        );
+        let body_text = res.text().await.unwrap_or_default();
+        return Err(format!("API 返回错误: {}", body_text));
+    }
 
     let _ = app.emit(
         "rate_limit",

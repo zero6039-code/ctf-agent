@@ -61,10 +61,10 @@ export function defaultTpmBudget(baseUrl: string, agentId?: string): number {
 }
 
 /** 学习响应头里的真实 TPM 上限与剩余额度，供后续准入判断。 */
-export function learnRateLimit(
+export async function learnRateLimit(
   agentId: string,
   baseUrl: string,
-  key: string,
+  keyIdHash: string,
   limitTokens?: number | null,
   remainingTokens?: number | null,
   resetMs?: number | null,
@@ -76,7 +76,10 @@ export function learnRateLimit(
   if (!pool) return;
   if (typeof limitTokens === "number" && limitTokens > 0) pool.limitTokens = limitTokens;
   if (typeof limitRequests === "number" && limitRequests > 0) pool.limitRequests = limitRequests;
-  const entry = pool.entries.find((e) => e.key === key);
+  let entry: (typeof pool.entries)[number] | null = null;
+  for (const e of pool.entries) {
+    if ((await keyId(e.key)) === keyIdHash) { entry = e; break; }
+  }
   if (!entry) return;
   if (typeof remainingTokens === "number") entry.remainingTokens = Math.max(0, remainingTokens);
   if (typeof remainingRequests === "number") entry.remainingRequests = Math.max(0, remainingRequests);

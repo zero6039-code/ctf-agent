@@ -257,15 +257,15 @@ export function useListeners(props: any) {
   // 学习供应商响应头里的真实 TPM 上限 / 剩余额度，覆盖 providers.ts 的静态预算。
   useEffect(() => {
     if (!(window as any).__TAURI_INTERNALS__) return;
-    const unlisten = listen("rate_limit", (event) => {
+    const unlisten = listen("rate_limit", async (event) => {
       const p = (event.payload || {}) as any;
-      if (!p.agent_id || !p.api_key) return;
+      if (!p.agent_id || !p.key_id) return;
       const agent = getAgent(p.agent_id);
       if (!agent) return;
-      learnRateLimit(
+      await learnRateLimit(
         agent.id,
         agent.baseUrl,
-        String(p.api_key),
+        String(p.key_id),
         typeof p.limit_tokens === "number" ? p.limit_tokens : null,
         typeof p.remaining_tokens === "number" ? p.remaining_tokens : null,
         typeof p.reset_ms === "number" ? p.reset_ms : null,

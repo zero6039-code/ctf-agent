@@ -3,12 +3,11 @@
 
 export type SandboxTools = { available: string[]; banned: string[] };
 
+import { AVAILABLE_TOOLS, BANNED_TOOLS } from "./actions/toolRegistry";
+
 export const DEFAULT_SANDBOX_TOOLS: SandboxTools = {
-  available: ["nmap","nc","ncat","telnet","proxychains","curl","wget","git","jq","python3","pip3",
-    "gobuster","ffuf","dirb","nikto","sqlmap","hydra","john","hashcat","tcpdump",
-    "dig","whois","ssh","docker"],
-  banned: ["masscan","rustscan","socat","feroxbuster","msfconsole","searchsploit",
-    "tshark","dnsutils","smbclient","ftp"],
+  available: [...AVAILABLE_TOOLS],
+  banned: [...BANNED_TOOLS],
 };
 
 // Python 3.13+ 移除 telnetlib；兼容 `import os, telnetlib` 与 `from telnetlib import ...`

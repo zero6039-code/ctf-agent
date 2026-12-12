@@ -14,6 +14,7 @@ import { dispatchAction } from "../agent/actions";
 import { previewKeyWaitMs, defaultTpmBudget } from "../utils/keyPool";
 import { createRunAgentOnce } from "../agent/runner";
 import { createBackgroundTasks } from "../agent/background";
+import { KeyedMutex } from "../utils/mutex";
 
 export function useAgentRunner(props: any) {
   const {
@@ -28,28 +29,14 @@ export function useAgentRunner(props: any) {
   // 同一个 Agent 的请求严格排队：避免两路请求共用同一 Key 池 / loading 状态，
   // 并防止两路 stream_chunk 在同一条 assistant 消息上交叉追加内容。
   // 锁只按 agentId 生效（全局），即同一 Agent 在任何会话中都串行执行。
-  const agentRunLockRef = useRef<Record<string, boolean>>({});
+  const agentRunMutexRef = useRef<KeyedMutex>(new KeyedMutex());
+  const actionIdRef = useRef(0);
+  const pruneCounterRef = useRef(0);
   const lastAssignedWorkerRef = useRef<Record<string, string>>({});
   const abortIfCancelled = (agentId: string) => {
     if (!cancelledAgentsRef.current[agentId]) return false;
     cancelledAgentsRef.current[agentId] = false;
     setLoadingAgents((prev: any) => ({ ...prev, [agentId]: false }));
-    return true;
-  };
-  const acquireAgentRunLock = async (agentId: string) => {
-    while (agentRunLockRef.current[agentId]) {
-      if (cancelledAgentsRef.current[agentId]) {
-        cancelledAgentsRef.current[agentId] = false;
-        return false;
-      }
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 200));
-    }
-    // 排队期间被用户停止：不要抢到锁后继续发起请求。
-    if (cancelledAgentsRef.current[agentId]) {
-      cancelledAgentsRef.current[agentId] = false;
-      return false;
-    }
-    agentRunLockRef.current[agentId] = true;
     return true;
   };
   const isAgentIdle = (sessionId: string, agentId: string) =>
@@ -153,13 +140,26 @@ export function useAgentRunner(props: any) {
   });
 
   const startAgentRun = async (sessionId: string, agentId: string, userText: string, opts?: { silentUser?: boolean; meta?: string; from?: string }) => {
-    const session = getSession(sessionId); const agent = getAgent(agentId);
-    if (!session || !agent) return;
-    if (!(await acquireAgentRunLock(agentId))) return;
-    try {
+    if (!getSession(sessionId) || !getAgent(agentId)) return;
+    return agentRunMutexRef.current.run(agentId, async () => {
+      if (cancelledAgentsRef.current[agentId]) { cancelledAgentsRef.current[agentId] = false; return; }
+      const session = getSession(sessionId); const agent = getAgent(agentId);
+      if (!session || !agent) return;
       await runAgentOnce(sessionId, agentId, userText, opts);
-    } finally {
-      agentRunLockRef.current[agentId] = false;
+    });
+  };
+
+  const HANDLED_TTL_MS = 10 * 60 * 1000;
+  const HANDLED_MAX_ENTRIES = 4096;
+  const pruneHandledActions = () => {
+    if (++pruneCounterRef.current % 32 !== 0) return;
+    const map = handledActionsRef.current;
+    const now = Date.now();
+    for (const k in map) { if (now - (map[k] || 0) > HANDLED_TTL_MS) delete map[k]; }
+    const keys = Object.keys(map);
+    if (keys.length > HANDLED_MAX_ENTRIES) {
+      keys.sort((a, b) => (map[a] || 0) - (map[b] || 0));
+      for (const k of keys.slice(0, keys.length - HANDLED_MAX_ENTRIES)) delete map[k];
     }
   };
 
@@ -170,7 +170,9 @@ export function useAgentRunner(props: any) {
     bumpRetry, postRetryExhausted, isAgentIdle, pickWorker, agentsRef, handledActionsRef, updateTasks, loadingAgentsRef, clearRetry
   };
 
+    pruneHandledActions();
     const action = parseToolCalls(toolCalls) || parseAction(content);
+    if (action && typeof action === "object" && !Array.isArray(action)) (action as any).__actionId = ++actionIdRef.current;
     if (Array.isArray(toolCalls) && toolCalls.length > 1) {
       postGroup(sessionId, "system", `模型一次返回了 ${toolCalls.length} 个工具调用，本阶段只执行第一个；其余已忽略。`, "notice", agentId);
     }
@@ -309,7 +311,7 @@ export function useAgentRunner(props: any) {
       if (friendly) { const finalDisplay = (thought ? thought + "\n\n" : "") + friendly; updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: finalDisplay, rawContent: content })); }
     }
 
-    const actionKey = `${sessionId}:${agentId}:${type}:${JSON.stringify(action)}`;
+    const actionKey = `${sessionId}:${agentId}:${type}:${(action as any).__actionId ?? "anon"}`;
     const nowTs = Date.now();
     const prevTs = handledActionsRef.current[actionKey] || 0;
     const windowMs = type === "run_shell" ? 1500 : 2500;

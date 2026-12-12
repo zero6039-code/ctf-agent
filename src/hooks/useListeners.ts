@@ -152,7 +152,7 @@ export function useListeners(props: any) {
           if (!failed && last) {
             // 直接从工具日志的 bash -lc: 后面提取真实命令（绝不遗漏）
             let executedCmd = "";
-            const cmdMatch = last.match(/bash -lc:\s*([^\n]+)/);
+            const cmdMatch = last.match(/(?:bash -lc|exec):\s*([^\n]+)/);
             if (cmdMatch) executedCmd = cmdMatch[1];
             
             // --- 优化点2：防污染，过滤代码回显 ---
@@ -171,7 +171,7 @@ export function useListeners(props: any) {
           }
 
           // 共享作战台账：无论成功失败都留一条，供指挥官和其他 Agent 判断“哪些命令已经试过”。
-          const cmdMatchForLedger = last.match(/bash -lc:\s*([^\n]+)/);
+          const cmdMatchForLedger = last.match(/(?:bash -lc|exec):\s*([^\n]+)/);
           const executedCmdForLedger = cmdMatchForLedger ? cmdMatchForLedger[1].trim() : "";
           if (executedCmdForLedger) {
             upsertAttempt(session_id, {

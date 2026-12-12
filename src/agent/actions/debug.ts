@@ -36,7 +36,14 @@ export async function handleDebugStart(ctx: ActionCtx): Promise<void> {
   const args = Array.isArray(action.args) ? action.args.map(String) : (action.args ? String(action.args).split(/\s+/).filter(Boolean) : null);
   await runGdb(ctx, "debug_start", "debug_start",
     { binId, binary, args, mode: execModeRef?.current || "wsl" },
-    (r) => `mode=${r.mode}\ninitial:\n${clip(r.initial || "(空)")}\n\n下一步：debug_bp 设断点 → debug_continue 跑到断点；或直接 debug_continue。`);
+    (r) => {
+      // GDB_INIT_COMPACT: 只保留关键行（Reading symbols / 错误 / 复用标记），其余噪音丢弃
+      const raw = String(r.initial || "");
+      const kept = raw.split("\n").filter((l: string) =>
+        /Reading symbols|复用了已有会话|\^error|No such file|cannot access/.test(l)
+      ).join("\n");
+      return `mode=${r.mode}\n${kept || "(gdb 已就绪，无关键输出)"}\n\n下一步：debug_bp 设断点 → debug_continue 跑到断点；或直接 debug_continue。`;
+    });
 }
 
 export async function handleDebugBp(ctx: ActionCtx): Promise<void> {
@@ -46,7 +53,12 @@ export async function handleDebugBp(ctx: ActionCtx): Promise<void> {
   if (!location) return handleDebugStop(ctx);
   await runGdb(ctx, "debug_bp", "debug_exec",
     { binId, miCmd: `-break-insert ${location}` },
-    (r) => `break ${location}:\n${clip(r.buffer || "(无)")}`);
+    (r) => {
+      const raw = String(r.buffer || "");
+      const hit = /\^done,bkpt=\{[^}]*number="(\d+)"[^}]*addr="(0x[0-9a-f]+)"[^}]*func="([^"]*)"/.exec(raw);
+      if (hit) return `breakpoint #${hit[1]} at ${hit[3]} (${hit[2]})`;
+      return `break ${location}: ${raw.split("\n")[0] || "(无)"}`;
+    });
 }
 
 export async function handleDebugContinue(ctx: ActionCtx): Promise<void> {

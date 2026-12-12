@@ -110,7 +110,10 @@ pub async fn debug_start(
     ensure_reaper();
     let k = gkey(&session_id, &agent_id, &bin_id);
     if gdb().lock().await.contains_key(&k) {
-        return Err(format!("bin_id '{}' 已存在，请先 debug_stop", bin_id));
+        // GDB_REUSE: bin_id 已存在时复用，不再报错，避免模型 stop→start 死循环
+        eprintln!("[GDB_REUSE] bin_id={} 已存在，复用", bin_id);
+        let buf = drain(&k).await.unwrap_or_default();
+        return Ok(GdbStartOut { bin_id, mode, initial: format!("[复用了已有会话]\n{}", buf) });
     }
     let mut cmd = match mode.as_str() {
         "wsl" => {

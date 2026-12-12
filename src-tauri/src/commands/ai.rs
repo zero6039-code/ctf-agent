@@ -5,6 +5,39 @@ use crate::ai::ratelimit::rate_limit_payload;
 use crate::ai::streaming::{emit_full_completion, stream_chat_completion};
 use crate::models::{ApiFullResponse, ApiRequest, ApiUsage, Message, StreamOptions, SummarizeResult};
 
+fn host_is_local_or_private(u: &reqwest::Url) -> bool {
+    let Some(h) = u.host_str() else { return false };
+    let h = h.trim_start_matches('[').trim_end_matches(']');
+    if h.eq_ignore_ascii_case("localhost")
+        || h.eq_ignore_ascii_case("host.docker.internal")
+        || h.ends_with(".local")
+    { return true; }
+    match h.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        Ok(std::net::IpAddr::V6(v6)) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
+        Err(_) => false,
+    }
+}
+
+fn check_base_url(u: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(u).map_err(|e| format!("base_url 解析失败: {e}"))?;
+    match url.scheme() {
+        "https" => Ok(url),
+        "http" if host_is_local_or_private(&url) => Ok(url),
+        "http" => Err(format!("base_url 必须使用 https（仅 localhost/内网允许 http）: {url}")),
+        s => Err(format!("不支持的 scheme: {s}")),
+    }
+}
+
+fn build_http_client() -> reqwest::ClientBuilder {
+    let b = reqwest::Client::builder();
+    if std::env::var("CTF_AGENT_DISABLE_PROXY").ok().as_deref() == Some("1") {
+        b.no_proxy()
+    } else {
+        b
+    }
+}
+
 fn is_groq(base_url: &str) -> bool {
     base_url.to_ascii_lowercase().contains("api.groq.com")
 }
@@ -51,12 +84,12 @@ pub async fn call_ai_agent(
     tool_choice: Option<serde_json::Value>,
     reasoning_effort: Option<String>,
 ) -> Result<Option<ApiUsage>, String> {
+    let _ = check_base_url(&base_url)?;
     if api_key.trim().is_empty() {
         return Err("请先在左下角设置中填入 API Key".into());
     }
 
-    let client = reqwest::Client::builder()
-        .no_proxy()
+    let client = build_http_client()
         .connect_timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("创建 HTTP Client 失败: {}", e))?;
@@ -227,11 +260,11 @@ pub async fn summarize_text(
     messages: Vec<Message>,
     max_tokens: Option<u32>,
 ) -> Result<SummarizeResult, String> {
+    let _ = check_base_url(&base_url)?;
     if api_key.trim().is_empty() {
         return Err("请先在左下角设置中填入 API Key".into());
     }
-    let client = reqwest::Client::builder()
-        .no_proxy()
+    let client = build_http_client()
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .map_err(|e| format!("创建 HTTP Client 失败: {}", e))?;

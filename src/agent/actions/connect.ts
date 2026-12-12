@@ -39,6 +39,14 @@ export async function handleConnectStart(ctx: ActionCtx): Promise<void> {
       { silentUser: true });
   } catch (e: any) {
     const msg = String(e?.message || e || "unknown");
+    // REUSE_EXISTING: conn_id 已存在时转为「复用」，不再报错，避免 Agent 死循环重建
+    if (/已存在/.test(msg)) {
+      postGroup(sessionId, agentId, `连接 ${connId} 已存在，直接复用（无需重新 connect_start）`, "tool_result");
+      await startAgentRun(sessionId, agentId,
+        `[TOOL_RESULT]\nconnect_start 复用已有会话\nconn_id=${connId}\nhost=${host}:${port}\n\n【强制】连接已建立并保持，禁止再次 connect_start。下一步必须 connect_send 发数据，然后 connect_recv 读响应。`,
+        { silentUser: true });
+      return;
+    }
     postGroup(sessionId, "system", `[connect_start] 失败：${msg}`, "error");
     await startAgentRun(sessionId, agentId, `[TOOL_RESULT]\nconnect_start 失败：${msg}`, { silentUser: true });
   }
@@ -61,7 +69,7 @@ export async function handleConnectSend(ctx: ActionCtx): Promise<void> {
     const shown = clip(data, 500, 500);
     postGroup(sessionId, agentId, `已发送 ${n} 字节到 ${connId}：${shown.replace(/\n/g, "\\n")}`, "tool_result");
     await startAgentRun(sessionId, agentId,
-      `[TOOL_RESULT]\nconnect_send ok\nconn_id=${connId}\nbytes_sent=${n}\nnext: 用 connect_recv 读取响应（timeout_ms 默认 2000）。`,
+      `[TOOL_RESULT]\nconnect_send ok\nconn_id=${connId}\nbytes_sent=${n}\ndata="${String(data).slice(0, 80)}"\n\n【强制】\n1. 下一步必须 connect_recv 读取 ${connId}（timeout_ms 建议 3000）。\n2. 若 connect_recv 返回 status=OK 且有 output，说明服务端已响应——STRICT_NO_RESEND: 禁止再次 connect_send 相同数据（"${String(data).slice(0, 40)}"），根据 output 决定 report / clue / connect_stop / 换命令。\n3. 若 connect_recv 返回 status=TIMEOUT 且 bytes=0，最多再 recv 一次；仍为 0 则改发不同数据或 report blocked。\n4. 禁止重发 connect_start（连接已建立）。`,
       { silentUser: true });
   } catch (e: any) {
     const msg = String(e?.message || e || "unknown");

@@ -389,9 +389,11 @@ export function useAgentRunner(props: any) {
       await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
       return;
     }
-
     if (type === "connect_start" && agent?.role === "worker") {
-      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      try {
+        await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      } catch (err) {
+      }
       return;
     }
 

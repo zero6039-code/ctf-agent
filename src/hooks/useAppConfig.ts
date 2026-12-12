@@ -22,6 +22,7 @@ export function useAppConfig(props: ConfigProps) {
   // 幂等落盘：同一份 payload 不重复序列化+加密写盘，避免 React effect 重跑触发 O(n) 写放大
   const lastSavedRef = useRef("");
   const readyRef = useRef(false);
+  const configCorruptedRef = useRef(false); // CONFIG_CORRUPTED_GUARD: 解密失败时阻断覆盖
   const persistRef = useRef<any>(null);
 
   useEffect(() => {
@@ -121,33 +122,50 @@ export function useAppConfig(props: ConfigProps) {
           // config.json 已成功载入，它才是唯一存档；清掉渲染进程里遗留的明文 Key 副本。
           try { localStorage.removeItem("ctf_agents_config"); } catch {}
         }
-        } catch (e) { console.warn("读取本地配置失败，回退 localStorage", e); }
+        } catch (e) { console.warn("读取本地配置失败，回退 localStorage", e); configCorruptedRef.current = true; }
       }
       if (!loaded) {
         const legacy = localStorage.getItem("ctf_agents_config");
         if (legacy) { try { const parsed = JSON.parse(legacy); if (Array.isArray(parsed)) setAgents(parsed.map((a: any) => (a?.id === "leader" ? { ...a, name: "指挥官" } : a))); } catch {} }
       }
+      // 加载流程结束（无论成败），开启 autoSave
+      readyRef.current = true;
+      console.log("[useAppConfig] 加载完成 readyRef=true, corrupted=" + configCorruptedRef.current);
     })();
   }, []);
 
   const persistConfig = async (nextAgents = agents, nextSessions = sessions, nextActive = activeSessionId, nextMount = workspaceMount, nextExecMode = execMode, nextDockerNetwork = dockerNetwork, nextBackupKeys = backupKeys, nextAllowUnsandboxed = allowUnsandboxed) => {
+    // CONFIG_CORRUPTED_GUARD: 旧配置解密失败时，若当前仍全是空 apiKey，拒绝覆盖；用户重输非空 key 后自动解除
+    const anyKey = (nextAgents || []).some((a: any) => String(a?.apiKey || "").trim());
+    if (configCorruptedRef.current && !anyKey) {
+      console.warn("[persistConfig] 阻断：旧配置解密失败且当前所有 apiKey 为空，避免空配置覆盖");
+      return;
+    }
+    if (configCorruptedRef.current && anyKey) {
+      console.log("[persistConfig] 检测到用户已重输 apiKey，解除 corrupted 保护");
+      configCorruptedRef.current = false;
+    }
     const payload = JSON.stringify({ agents: nextAgents, sessions: nextSessions, activeSessionId: nextActive, workspaceMount: nextMount, execMode: nextExecMode, dockerNetwork: nextDockerNetwork, backupKeys: nextBackupKeys, allowUnsandboxed: nextAllowUnsandboxed });
     if (payload === lastSavedRef.current) return;
-    lastSavedRef.current = payload;
     if ((window as any).__TAURI_INTERNALS__) {
-      await invoke("save_app_config", { content: payload });
-      // 不再在 localStorage 里保留第二份明文 API Key。
-      try { localStorage.removeItem("ctf_agents_config"); } catch {}
+      try {
+        await invoke("save_app_config", { content: payload });
+        lastSavedRef.current = payload; // 仅成功后记录，失败可重试
+        try { localStorage.removeItem("ctf_agents_config"); } catch {}
+      } catch (e) {
+        console.error("[persistConfig] save_app_config 失败，下次变更会重试", e);
+        throw e;
+      }
     } else {
-      // 纯浏览器调试模式没有 config.json，只能继续用 localStorage 持久化。
       try { localStorage.setItem("ctf_agents_config", JSON.stringify(nextAgents)); } catch {}
+      lastSavedRef.current = payload;
     }
   };
 
   // —— 自动保存：agents/sessions 任意变更后防抖落盘；卸载时 flush ——
   persistRef.current = persistConfig;
   const autoSave = useMemo(
-    () => debounce((...a: any[]) => (persistRef.current as any)(...a), 800, 5000),
+    () => debounce((...a: any[]) => (persistRef.current as any)(...a), 500, 2000),
     []
   );
   useEffect(() => {
@@ -155,6 +173,18 @@ export function useAppConfig(props: ConfigProps) {
     autoSave(agents, sessions, activeSessionId, workspaceMount, execMode, dockerNetwork, backupKeys, allowUnsandboxed);
   }, [agents, sessions, activeSessionId, workspaceMount, execMode, dockerNetwork, backupKeys, allowUnsandboxed]);
   useEffect(() => () => { autoSave.flush(); }, []);
+  // Ctrl+C / 关窗兜底：浏览器卸载前尝试同步触发 flush
+  useEffect(() => {
+    const flushNow = () => {
+      try { autoSave.flush(); } catch {}
+    };
+    window.addEventListener("beforeunload", flushNow);
+    window.addEventListener("pagehide", flushNow);
+    return () => {
+      window.removeEventListener("beforeunload", flushNow);
+      window.removeEventListener("pagehide", flushNow);
+    };
+  }, [autoSave]);
 
   return { persistConfig };
 }

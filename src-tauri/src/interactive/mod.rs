@@ -48,7 +48,7 @@ pub async fn connect_start(
     let closed = Arc::new(AtomicBool::new(false));
 
     let (buf2, cl2) = (buffer.clone(), closed.clone());
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let mut tmp = [0u8; 4096];
         loop {
             match reader.read(&mut tmp).await {
@@ -62,7 +62,6 @@ pub async fn connect_start(
             }
         }
     });
-
     sessions().lock().await.insert(
         k.clone(),
         TcpSession { writer, buffer, closed, last_activity: AtomicU64::new(now_ms()) },

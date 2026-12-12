@@ -60,6 +60,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            commands::lessons::log_security_event,
             commands::ai::call_ai_agent,
             commands::ai::summarize_text,
             commands::lessons::load_lessons,

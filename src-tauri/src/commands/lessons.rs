@@ -52,3 +52,29 @@ pub fn save_lessons(app: AppHandle, content: String) -> Result<(), String> {
     let payload = secure_config::encrypt(&app, &content)?;
     secure_config::atomic_write(&path, payload.as_bytes())
 }
+
+/// 安全事件审计日志（JSONL 追加写）；用于追踪经验库人工审批等敏感动作。
+#[tauri::command]
+pub fn log_security_event(app: AppHandle, kind: String, payload: String) -> Result<(), String> {
+    let mut dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("无法获取配置目录: {}", e))?;
+    if !dir.exists() {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建配置目录失败: {}", e))?;
+    }
+    dir.push("security_events.jsonl");
+    use std::io::Write;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let line = format!("{}\t{}\t{}\n", ts, kind, payload);
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&dir)
+        .map_err(|e| format!("打开安全事件文件失败: {}", e))?;
+    f.write_all(line.as_bytes())
+        .map_err(|e| format!("写入安全事件失败: {}", e))
+}

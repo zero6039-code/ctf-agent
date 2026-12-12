@@ -202,12 +202,46 @@ async function persistLessons(list: Lesson[]): Promise<void> {
   }
 }
 
-export async function recordLessons(incoming: any[]): Promise<Lesson[]> {
+const PENDING_KEY = "ctf.lessons.pending";
+
+/** 不直接落盘：写入待确认区，返回合并后的 pending 列表（供 UI 弹窗审核）。 */
+export async function stageLessons(incoming: any[]): Promise<Lesson[]> {
+  let pendingRaw: string | null = null;
+  try { pendingRaw = localStorage.getItem(PENDING_KEY); } catch {}
+  const pending: Lesson[] = pendingRaw ? JSON.parse(pendingRaw) : [];
+  const merged = mergeLessons(pending, incoming);
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(merged)); } catch {}
+  return merged;
+}
+
+/** 人工确认后调用：合并进正式库并落盘，同时记录安全事件。 */
+export async function confirmPendingLessons(approvedIds: string[]): Promise<Lesson[]> {
+  let pendingRaw: string | null = null;
+  try { pendingRaw = localStorage.getItem(PENDING_KEY); } catch {}
+  if (!pendingRaw) return getLessonsSync();
+  const pending: Lesson[] = JSON.parse(pendingRaw);
+  const approved = pending.filter((l) => approvedIds.includes(l.id));
   const base = await ensureLessonsLoaded();
-  const merged = mergeLessons(base, incoming);
+  const merged = mergeLessons(base, approved);
   cache = merged;
   await persistLessons(merged);
+  const remaining = pending.filter((l) => !approvedIds.includes(l.id));
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(remaining)); } catch {}
+  try {
+    if ((window as any).__TAURI_INTERNALS__) {
+      await invoke("log_security_event", {
+        kind: "lesson_approved",
+        payload: JSON.stringify(approved.map((l) => ({ id: l.id, lesson: l.lesson }))),
+      });
+    }
+  } catch {}
   return merged;
+}
+
+/** @deprecated 兼容旧调用：不再直接落盘，自动转入待确认区。 */
+export async function recordLessons(incoming: any[]): Promise<Lesson[]> {
+  await stageLessons(incoming);
+  return getLessonsSync();
 }
 
 /** 关键词：英文词 + 中文二元组；用于经验检索，不做 NLP。 */

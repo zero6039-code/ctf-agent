@@ -1,4 +1,9 @@
-export type Agent = { id: string; name: string; role: "leader" | "worker"; apiKey: string; baseUrl: string; model: string; systemPrompt?: string; };
+export type Capabilities = {
+  readUntrusted: boolean;
+  accessSensitive: boolean;
+  outboundNetwork: boolean;
+};
+export type Agent = { id: string; name: string; role: "leader" | "worker"; apiKey: string; baseUrl: string; model: string; systemPrompt?: string; capabilities?: Capabilities; };
 export type WorkspaceMount = { enabled: boolean; hostPath: string; };
 export type ExecMode = "docker" | "wsl" | "windows";
 export type DockerNetwork = "bridge" | "host";

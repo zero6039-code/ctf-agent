@@ -7,6 +7,26 @@ export async function handleInstall(ctx: ActionCtx): Promise<void> {
   const reason = String(action.reason || action.content || "").trim();
   const command = String(action.command || action.cmd || "").trim();
 
+  // 内建原生 action 不是可安装软件包，直接拒绝，避免死循环
+  const BUILTIN_ACTIONS = new Set([
+    "run_shell","clue","report","request_web","web_search","request_install",
+    "message","claim_task","search_kb","inspect_attempt",
+    "delegate","delegate_batch","plan","task_update","summary",
+    "connect_start","connect_send","connect_recv","connect_stop",
+    "debug_start","debug_bp","debug_continue","debug_step","debug_exec","debug_stop",
+  ]);
+  const reqNames = tool.split(/[,\s\/]+/).filter(Boolean);
+  const builtinHit = reqNames.filter((n) => BUILTIN_ACTIONS.has(n));
+  if (builtinHit.length) {
+    postGroup(sessionId, "system",
+      `[INSTALL_REJECTED] ${builtinHit.join(", ")} 是系统内建原生 action，不是可安装的外部软件包，无需 request_install。请直接以 action 名调用（例如 {"action":"debug_start","bin_id":"...","binary":"..."}），不要写进 run_shell 的 command。若是 gdb 本体缺失，请先用 run_shell 执行 "which gdb || echo MISSING" 确认后再申请安装 gdb 包（不是 debug_*）。`,
+      "error", agentId);
+    await startAgentRun(sessionId, agentId,
+      `[SYSTEM] ${builtinHit.join(", ")} 是原生 action，不可安装。立即改用对应 action 直接调用；如缺的是 gdb 本体，先 run_shell 探测 which gdb 再决定是否需要 request_install gdb。`,
+      { silentUser: true });
+    return;
+  }
+
   const installRequestKey = `install-req:${sessionId}:${agentId}:${tool}`;
   const nowTs = Date.now();
   const prevReq = handledActionsRef.current[installRequestKey] || 0;

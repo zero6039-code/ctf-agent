@@ -112,6 +112,22 @@ export async function handleRunShell(ctx: ActionCtx): Promise<void> {
     ? rawCmd.map((c: any) => String(c || "").trim()).filter(Boolean)
     : [String(rawCmd || "").trim()].filter(Boolean);
   if (!inputCmds.length) return;
+
+  // 原生 action 兜底拦截：模型偶尔会把 debug_*/connect_* 误当 shell 命令（exit=127）
+  const NATIVE_ACTION_RE = /^\s*(debug_(?:start|bp|continue|step|exec|stop)|connect_(?:start|send|recv|stop))\b/;
+  const nativeHit = inputCmds.find((c) => NATIVE_ACTION_RE.test(c));
+  if (nativeHit) {
+    const name = nativeHit.trim().split(/\s+/)[0];
+    spanStart("run_shell_reject", { agentId, reason: "native-as-shell" }).end("skip");
+    postGroup(sessionId, "system",
+      `[NATIVE_ACTION_REJECTED] "${nativeHit.slice(0, 100)}" 是原生 action，不能写进 run_shell 的 command。请改用结构化 JSON，例如 {"action":"${name}","bin_id":"hello"}。`,
+      "error", agentId);
+    await startAgentRun(sessionId, agentId,
+      `[SYSTEM] 你刚才把原生 action 当 shell 命令了。${name} 是系统内建 action，直接作为 action 字段调用：\n{"action":"${name}", ...参数}\n不要把 action 名拼进 run_shell 的 command，bash 里没有这个可执行文件（exit=127）。请直接输出正确的 action JSON，不要 run_shell。`,
+      { silentUser: true });
+    return;
+  }
+
   let cmd = inputCmds.length === 1 ? inputCmds[0] : joinCommands(inputCmds);
 
   if (cmd.length > HARD_LIMIT) {

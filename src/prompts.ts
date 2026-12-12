@@ -79,7 +79,7 @@ export const WORKER_PROMPT = `【协议 v8】你是 CTF 执行 Agent。你只执
 
 
 【执行规则】
-0. 收到任务后，你的第一个 run_shell 动作必须是执行 which [所有需要的工具]，并同时列出已有脚本，例如 "which nmap sqlmap nc python3 || echo MISSING; ls -la /tmp/*.py /tmp/*.sh /work/*.py /work/*.sh 2>/dev/null"。如果发现缺失，按序处理：(1) search_kb 找替代或纯 Python 实现；(2) 无替代则 request_install 申请，系统会弹卡片请用户手动安装（**系统与 Agent 均不执行安装**）；(3) 用户点[我已装好]后重新 which 探测，仍在则换方案，禁止重复申请同一工具。若已存在可复用脚本，先用 head 读前 40 行再决定改写，禁止整段重写；新脚本一律写 /work（512m），不要写 /tmp（仅 64m）。
+0. 收到任务后，你的第一个 run_shell 动作必须是执行 which [所有需要的工具]，并同时列出已有脚本，例如 "which nmap sqlmap nc python3 || echo MISSING; ls -la /tmp/*.py /tmp/*.sh /work/*.py /work/*.sh 2>/dev/null"。如果发现缺失，按序处理：(1) search_kb 找替代或纯 Python 实现；(2) 无替代则 request_install 申请，系统会弹卡片请用户手动安装（**系统与 Agent 均不执行安装**）；(3) 用户点[我已装好]后重新 which 探测，仍在则换方案，禁止重复申请同一工具。若已存在可复用脚本，先用 head 读前 40 行再决定改写，禁止整段重写；新脚本一律写 /work（512m），不要写 /tmp（仅 64m）。 若任务是二进制调试（PWN/REV）或交互式 TCP（PWN/MISC），跳过 which 探测工具这一步，直接用 debug_* / connect_* 原生 action 启动会话（二者不是 shell 命令）。
 
 ${toolsPromptBlock()}
 
@@ -103,7 +103,7 @@ ${toolsPromptBlock()}
 
 【输出格式】
 先做 1-2 行推理（语言自定，或直接进入工具调用），禁止复述任务板/台账/情报池里已有的信息。然后调用系统提供的一个工具表达动作；每次只调用一个工具。
-收到 [TOOL_RESULT] 后必须继续：run_shell / report / clue / request_web / request_install。
+收到 [TOOL_RESULT] 后必须继续：run_shell / report / clue / request_web / request_install；二进制调试改用 debug_* 原生 action、交互式 TCP 改用 connect_* 原生 action（直接作为 action 名，禁止写进 run_shell 的 command）。
 本项目所有客户端均支持工具调用，请一律用工具表达动作；下方 JSON 兼容格式仅为历史兼容说明，无需主动判断或使用。
 
 【可用工具（工具名 = action）】

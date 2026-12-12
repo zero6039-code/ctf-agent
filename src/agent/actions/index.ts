@@ -10,9 +10,41 @@ import { handlePlan, handleTaskUpdate, handleClaimTask } from "./task";
 import { handleDelegate, handleDelegateBatch } from "./delegate";
 import { handleSearchKb } from "./kb";
 import { handleInspectAttempt } from "./inspect_attempt";
+import { effectiveCapabilities, validateCapabilities } from "../capabilities";
+import type { Capabilities } from "../../types";
+
+const CAP_REQUIRED: Record<string, (keyof Capabilities)[]> = {
+  web_search:  ["outboundNetwork", "readUntrusted"],
+  request_web: ["readUntrusted"],
+  clue:        ["accessSensitive"],
+  run_shell:   ["accessSensitive"],
+  search_kb:   ["readUntrusted"],
+};
 
 export async function dispatchAction(ctx: ActionCtx): Promise<boolean> {
   const type = String(ctx.action.action || "").toLowerCase();
+
+  if (ctx.agent) {
+    const caps = effectiveCapabilities(ctx.agent);
+    const violations = validateCapabilities(caps);
+    if (violations.length) {
+      ctx.postGroup(ctx.sessionId, "system",
+        `[CAPABILITY_VIOLATION] Agent ${ctx.agent.name} (${ctx.agent.id}) 能力配置违规：${violations.join(" + ")} 同时启用。三选二原则要求最多启用两项，请到设置中修正。`,
+        "error", ctx.agent.id);
+      return true;
+    }
+    const required = CAP_REQUIRED[type];
+    if (required && required.length) {
+      const missing = required.filter((k) => !caps[k]);
+      if (missing.length) {
+        ctx.postGroup(ctx.sessionId, "system",
+          `[CAPABILITY_DENIED] Agent ${ctx.agent.name} (${ctx.agent.id}) 执行 ${type} 需要能力：${missing.join(", ")}，当前未启用。`,
+          "error", ctx.agent.id);
+        return true;
+      }
+    }
+  }
+
   switch (type) {
     case "run_shell":      await handleRunShell(ctx); return true;
     case "clue":           await handleClue(ctx);     return true;

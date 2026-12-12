@@ -174,7 +174,8 @@ function App() {
     appendMessage, updateLastAssistantMessage, updateMessageAt, updateSessionSummary, setSessionSummary, postGroup,
     updateTasks, upsertTask, upsertClue, upsertAttempt, extractCluesFromLog, requestOrRunCommand, runSandboxCommand,
     handledActionsRef, retryCountsRef, consecutiveFailuresRef, isSandboxBusy, cancelledAgentsRef,
-    claimBackupKey
+    claimBackupKey,
+    execModeRef
   });
 
   agentRunnerRef.current = { startAgentRun };

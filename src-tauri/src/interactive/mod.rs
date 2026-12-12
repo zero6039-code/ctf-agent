@@ -1,3 +1,4 @@
+pub mod gdb;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};

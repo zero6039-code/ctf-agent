@@ -27,4 +27,5 @@ export type ActionCtx = {
   loadingAgentsRef: React.MutableRefObject<Record<string, boolean>>;
   handledActionsRef: React.MutableRefObject<Record<string, number>>;
   clearRetry: (key: string) => void;
+  execModeRef: React.MutableRefObject<string>;
 };

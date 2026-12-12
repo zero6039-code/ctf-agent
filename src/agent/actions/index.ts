@@ -11,6 +11,7 @@ import { handleDelegate, handleDelegateBatch } from "./delegate";
 import { handleSearchKb } from "./kb";
 import { handleInspectAttempt } from "./inspect_attempt";
 import { handleConnectStart, handleConnectSend, handleConnectRecv, handleConnectStop } from "./connect";
+import { handleDebugStart, handleDebugBp, handleDebugContinue, handleDebugStep, handleDebugExec, handleDebugStop } from "./debug";
 import { effectiveCapabilities, validateCapabilities } from "../capabilities";
 import type { Capabilities } from "../../types";
 
@@ -24,6 +25,12 @@ const CAP_REQUIRED: Record<string, (keyof Capabilities)[]> = {
   connect_send:  ["outboundNetwork"],
   connect_recv:  ["outboundNetwork"],
   connect_stop:  ["outboundNetwork"],
+  debug_start:    ["accessSensitive"],
+  debug_bp:       ["accessSensitive"],
+  debug_continue: ["accessSensitive"],
+  debug_step:     ["accessSensitive"],
+  debug_exec:     ["accessSensitive"],
+  debug_stop:     ["accessSensitive"],
 };
 
 export async function dispatchAction(ctx: ActionCtx): Promise<boolean> {
@@ -70,6 +77,12 @@ export async function dispatchAction(ctx: ActionCtx): Promise<boolean> {
     case "connect_send":   await handleConnectSend(ctx);  return true;
     case "connect_recv":   await handleConnectRecv(ctx);  return true;
     case "connect_stop":   await handleConnectStop(ctx);  return true;
+    case "debug_start":    await handleDebugStart(ctx);    return true;
+    case "debug_bp":       await handleDebugBp(ctx);       return true;
+    case "debug_continue": await handleDebugContinue(ctx); return true;
+    case "debug_step":     await handleDebugStep(ctx);     return true;
+    case "debug_exec":     await handleDebugExec(ctx);     return true;
+    case "debug_stop":     await handleDebugStop(ctx);     return true;
     default: return false;
   }
 }

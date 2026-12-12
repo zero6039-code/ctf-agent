@@ -7,7 +7,7 @@ const LEADER_BATCH_ITEM = {
   properties: {
     to: { type: "string", description: "Worker id；自动分配用 any" },
     goal: { type: "string", description: "相互独立的一步子任务目标（8-400 字）" },
-    commands: { type: "array", items: { type: "string" }, description: "1-6 条具体可执行命令" },
+    commands: { type: "array", items: { type: "string" }, description: "1-6 条 shell 命令（仅 run_shell 内容）；debug_*/connect_* 是原生 action，不要放这里，在 goal 里用自然语言描述" },
     done_when: { type: "string", description: "可验收的完成条件（8-300 字）" },
   },
   required: ["to", "goal", "commands", "done_when"],
@@ -69,7 +69,7 @@ export const WORKER_ACTION_SCHEMA = {
     thought: { type: "string", description: "2-5 行中文思考" },
     action: {
       type: "string",
-      enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task", "search_kb", "inspect_attempt", "connect_start", "connect_send", "connect_recv", "connect_stop"],
+      enum: ["run_shell", "clue", "report", "request_web", "request_install", "message", "claim_task", "search_kb", "inspect_attempt", "connect_start", "connect_send", "connect_recv", "connect_stop", "debug_start", "debug_bp", "debug_continue", "debug_step", "debug_exec", "debug_stop"],
     },
     command: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }], description: "单条命令，或数组（侦察类并行批量，逐条独立执行、失败不阻断）" },
     title: { type: "string" },
@@ -89,11 +89,18 @@ export const WORKER_ACTION_SCHEMA = {
     timeout_ms: { anyOf: [{ type: "string" }, { type: "number" }] },
     append_newline: { type: "string", enum: ["true", "false", ""] },
     banner_wait_ms: { anyOf: [{ type: "string" }, { type: "number" }] },
+    bin_id: { type: "string" },
+    binary: { type: "string" },
+    args: { type: "array", items: { type: "string" } },
+    location: { type: "string" },
+    mi_cmd: { type: "string" },
+    count: { anyOf: [{ type: "string" }, { type: "number" }] },
   },
   required: [
     "thought", "action", "command", "title", "detail", "content",
     "outcome", "evidence", "next", "query", "tool", "reason", "task_id",
     "conn_id", "host", "port", "data", "timeout_ms", "append_newline", "banner_wait_ms",
+    "bin_id", "binary", "args", "location", "mi_cmd", "count",
   ],
 };
 
@@ -122,7 +129,7 @@ export const LEADER_TOOLS: AgentToolDef[] = [
     to: S("Worker id 或名称；不确定用 any"),
     task: S("一句话任务摘要"),
     task_goal: S("这一步要达成的目标（8-400字）"),
-    task_commands: SS("1-6 条具体可执行命令"),
+    task_commands: SS("1-6 条 shell 命令（仅 run_shell 内容）。debug_*/connect_* 是原生 action，禁止塞入；若任务需要 gdb 调试或 TCP 交互，在 task_goal 里用自然语言说明，Worker 会自行选择原生 action"),
     done_when: S("可验证的完成条件（8-300字）"),
   }, ["to", "task", "task_goal", "task_commands", "done_when"]),
   fnTool("delegate_batch", "一次并行派发最多 4 个相互独立的子任务；有依赖关系时用 delegate。", {
@@ -195,5 +202,23 @@ export const WORKER_TOOLS: AgentToolDef[] = [
     timeout_ms: { type: "number", minimum: 100, maximum: 30000, description: "默认 2000" },
   }, ["conn_id"]),
   fnTool("connect_stop", "关闭连接释放资源。", { conn_id: S() }, ["conn_id"]),
+  fnTool("debug_start", "启动持久 gdb 会话（WSL 或 Docker 容器内）。返回初始输出。", {
+    bin_id: S("调试会话标识，后续 debug_* 引用"),
+    binary: S("被调试程序路径（WSL/Docker 内部绝对路径，如 /tmp/pwn 或 /work/pwn）"),
+    args: { type: "array", items: { type: "string" }, description: "传给被调试程序的参数，如 [\"127.0.0.1\", \"1337\"]" },
+  }, ["bin_id", "binary"]),
+  fnTool("debug_bp", "设置断点（等价 -break-insert <location>）。", {
+    bin_id: S(), location: S("如 main / *0x401136 / vuln+16"),
+  }, ["bin_id", "location"]),
+  fnTool("debug_continue", "继续执行直到断点命中/退出/超时。", {
+    bin_id: S(), timeout_ms: { type: "number", minimum: 100, maximum: 120000, description: "默认 5000" },
+  }, ["bin_id"]),
+  fnTool("debug_step", "单步执行 N 次（默认 1）。", {
+    bin_id: S(), count: { type: "number", minimum: 1, maximum: 100 },
+  }, ["bin_id"]),
+  fnTool("debug_exec", "发送任意 gdb MI 命令（如 -data-evaluate-expression $rsp、-exec-interrupt、-stack-list-frames）。", {
+    bin_id: S(), mi_cmd: S("完整 MI 命令，带前导 -"),
+  }, ["bin_id", "mi_cmd"]),
+  fnTool("debug_stop", "关闭 gdb 会话，释放进程。", { bin_id: S() }, ["bin_id"]),
 ];
 

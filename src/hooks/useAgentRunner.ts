@@ -21,7 +21,7 @@ export function useAgentRunner(props: any) {
     agentsRef, setLoadingAgents, loadingAgentsRef, getAgent,
     getSession, appendMessage, updateLastAssistantMessage, updateSessionSummary, setSessionSummary, postGroup,
     updateTasks, upsertTask, upsertClue, requestOrRunCommand, handledActionsRef, retryCountsRef,
-    cancelledAgentsRef, claimBackupKey
+    cancelledAgentsRef, claimBackupKey, execModeRef
   } = props;
 
   useEffect(() => { void ensureLessonsLoaded(); }, []);
@@ -167,7 +167,7 @@ export function useAgentRunner(props: any) {
   const actionDeps = {
     getSession, getAgent, postGroup, upsertClue, requestOrRunCommand, startAgentRun,
     updateSessionSummary, upsertTask, appendMessage, reflectOnOutcome,
-    bumpRetry, postRetryExhausted, isAgentIdle, pickWorker, agentsRef, handledActionsRef, updateTasks, loadingAgentsRef, clearRetry
+    bumpRetry, postRetryExhausted, isAgentIdle, pickWorker, agentsRef, handledActionsRef, updateTasks, loadingAgentsRef, clearRetry, execModeRef
   };
 
     pruneHandledActions();
@@ -312,6 +312,12 @@ export function useAgentRunner(props: any) {
       else if (type === "connect_send") friendly = `向 ${String(action.conn_id || "")} 发送数据（${String(action.data || "").length} 字符）`;
       else if (type === "connect_recv") friendly = `读取 ${String(action.conn_id || "")} 的输出`;
       else if (type === "connect_stop") friendly = `关闭连接 ${String(action.conn_id || "")}`;
+      else if (type === "debug_start") friendly = `启动 gdb 调试 ${String(action.binary || "")}（bin_id=${String(action.bin_id || "")}）`;
+      else if (type === "debug_bp") friendly = `设置断点 ${String(action.location || "")}`;
+      else if (type === "debug_continue") friendly = `继续执行（bin_id=${String(action.bin_id || "")}）`;
+      else if (type === "debug_step") friendly = `单步 ×${Number(action.count) || 1}`;
+      else if (type === "debug_exec") friendly = `gdb: ${String(action.mi_cmd || "")}`;
+      else if (type === "debug_stop") friendly = `关闭 gdb 会话 ${String(action.bin_id || "")}`;
       if (friendly) { const finalDisplay = (thought ? thought + "\n\n" : "") + friendly; updateLastAssistantMessage(sessionId, agentId, (m: any) => ({ ...m, content: finalDisplay, rawContent: content })); }
     }
 
@@ -400,6 +406,36 @@ export function useAgentRunner(props: any) {
     }
 
     if (type === "connect_stop" && agent?.role === "worker") {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "debug_start" && agent?.role === "worker") {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "debug_bp" && agent?.role === "worker") {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "debug_continue" && agent?.role === "worker") {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "debug_step" && agent?.role === "worker") {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "debug_exec" && agent?.role === "worker") {
+      await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
+      return;
+    }
+
+    if (type === "debug_stop" && agent?.role === "worker") {
       await dispatchAction({ sessionId, agentId, agent, action, content, ...actionDeps });
       return;
     }

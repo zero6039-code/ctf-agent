@@ -1,3 +1,4 @@
+use tauri::Emitter;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -104,6 +105,7 @@ async fn wait_stop(k: &str, baseline: u64, timeout_ms: u64) -> Result<GdbStepOut
 
 #[tauri::command]
 pub async fn debug_start(
+    app: tauri::AppHandle,
     session_id: String, agent_id: String, bin_id: String,
     binary: String, args: Option<Vec<String>>, mode: String,
 ) -> Result<GdbStartOut, String> {
@@ -149,6 +151,7 @@ pub async fn debug_start(
     let closed = Arc::new(AtomicBool::new(false));
     {
         let (l2, s2, st2, c2) = (lines.clone(), stopped_seq.clone(), last_stopped.clone(), closed.clone());
+        let (sid_c, aid_c, bid_c, app_c) = (session_id.clone(), agent_id.clone(), bin_id.clone(), app.clone());
         tokio::spawn(async move {
             let mut r = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = r.next_line().await {
@@ -159,7 +162,14 @@ pub async fn debug_start(
                 }
                 if line.starts_with("*stopped") {
                     s2.fetch_add(1, Ordering::Relaxed);
+                    let reason = line.clone();
                     *st2.lock().unwrap() = line;
+                    let _ = app_c.emit("debug_event", crate::models::DebugEventPayload {
+                        session_id: sid_c.clone(),
+                        agent_id: aid_c.clone(),
+                        bin_id: bid_c.clone(),
+                        reason,
+                    });
                 }
             }
             c2.store(true, Ordering::Relaxed);

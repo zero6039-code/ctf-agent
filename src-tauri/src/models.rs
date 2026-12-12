@@ -182,6 +182,14 @@ pub struct StreamPayload {
 }
 
 #[derive(Clone, Serialize)]
+pub struct DebugEventPayload {
+    pub session_id: String,
+    pub agent_id: String,
+    pub bin_id: String,
+    pub reason: String,   // 完整的 *stopped 行，模型/UI 都可用
+}
+
+#[derive(Clone, Serialize)]
 pub struct InteractiveOutputPayload {
     pub session_id: String,
     pub agent_id: String,

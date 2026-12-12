@@ -294,6 +294,33 @@ export function useListeners(props: any) {
     return () => { unlisten.then((f) => f()); };
   }, []);
 
+  // debug_event: gdb *stopped 事件异步推送（断点命中/单步/退出），仅 UI 可见不唤醒模型
+  useEffect(() => {
+    if (!(window as any).__TAURI_INTERNALS__) return;
+    const unlisten = listen("debug_event", (event) => {
+      const p = (event.payload || {}) as any;
+      const { session_id, agent_id, bin_id, reason } = p;
+      if (!session_id || !agent_id || !bin_id || !reason) return;
+      const short = String(reason).replace(/^\*stopped,?/, "").slice(0, 200) || "(stopped)";
+      setSessions((prev: any) => prev.map((session: any) => {
+        if (session.id !== session_id) return session;
+        const chats = { ...(session.chats || {}) };
+        const agentChat = [...(chats[agent_id] || [])];
+        agentChat.push({
+          role: "assistant",
+          kind: "tool",
+          timestamp: Date.now(),
+          content: `[${bin_id} 事件] ${short}`,
+          binId: bin_id,
+          live: true,
+        });
+        chats[agent_id] = agentChat;
+        return { ...session, chats };
+      }));
+    });
+    return () => { unlisten.then((f) => f()); };
+  }, []);
+
   // 学习供应商响应头里的真实 TPM 上限 / 剩余额度，覆盖 providers.ts 的静态预算。
   useEffect(() => {
     if (!(window as any).__TAURI_INTERNALS__) return;

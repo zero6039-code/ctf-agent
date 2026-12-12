@@ -65,6 +65,7 @@ pub fn run() {
             commands::lessons::load_lessons,
             commands::lessons::save_lessons,
             commands::sandbox::sandbox_exec,
+            commands::sandbox::classify_command,
             commands::sandbox::sandbox_destroy,
             load_app_config,
             save_app_config,

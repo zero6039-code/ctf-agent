@@ -5,9 +5,21 @@ use tokio::process::Command;
 use tokio::time::{timeout, Duration};
 
 use crate::models::ToolLogPayload;
+use crate::sandbox::danger::Classification;
 use crate::sandbox::{
     container_name, ensure_session_container, run_docker,
 };
+
+#[derive(serde::Serialize)]
+pub struct SandboxOutcome {
+    pub status: String,
+    pub reason: Option<String>,
+}
+
+#[tauri::command]
+pub fn classify_command(command: String) -> Classification {
+    crate::sandbox::danger::classify_command(&command)
+}
 
 #[tauri::command]
 pub async fn sandbox_exec(
@@ -21,14 +33,17 @@ pub async fn sandbox_exec(
     unsandboxed_ack: Option<bool>,
     exec_mode: Option<String>,
     docker_network: Option<String>,
-) -> Result<(), String> {
+) -> Result<SandboxOutcome, String> {
     let cmd_text = command.trim().to_string();
     if cmd_text.is_empty() {
         return Err("命令为空".into());
     }
 
     if crate::sandbox::danger::needs_delete_confirmation(&cmd_text) && !allow_delete.unwrap_or(false) {
-        return Err("DELETE_CONFIRMATION_REQUIRED: 该命令可能删除文件或破坏系统，请先确认。".into());
+        return Ok(SandboxOutcome {
+            status: "needs_confirm".into(),
+            reason: Some("该命令可能删除文件或破坏系统，请先确认。".into()),
+        });
     }
 
     let mode = exec_mode.unwrap_or_else(|| "docker".to_string()).to_lowercase();
@@ -160,7 +175,7 @@ pub async fn sandbox_exec(
         exit_code: Some(exit_code),
     });
 
-    Ok(())
+    Ok(SandboxOutcome { status: "ok".into(), reason: None })
 }
 
 #[tauri::command]

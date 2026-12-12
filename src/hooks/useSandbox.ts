@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { buildFailureHint, needsDeleteConfirmation, guessTimeout } from "../utils/command";
+import { buildFailureHint, guessTimeout } from "../utils/command";
 
 export function useSandbox(props: any) {
   const { activeSession, activeSessionIdRef, workspaceMountRef, execModeRef, dockerNetworkRef, allowUnsandboxedRef, setSandboxBusyFor, isSandboxBusy, setLoadingAgents, appendMessage, updateMessageAt, postGroup, displayName, getAgent, startAgentRun, upsertAttempt } = props;
@@ -10,7 +10,7 @@ export function useSandbox(props: any) {
     setLoadingAgents((prev: any) => ({ ...prev, [agentId]: true }));
     appendMessage(sessionId, agentId, { role: "assistant", content: `[sandbox:${sessionId}] 准备执行...\n`, kind: "tool", timestamp: Date.now(), streaming: true });
     try {
-      await invoke("sandbox_exec", {
+      const outcome: any = await invoke("sandbox_exec", {
         agentId, sessionId, command, timeoutSecs: timeoutSecs ?? guessTimeout(command),
         // enabled=true 时始终透传字符串（含空串），由后端决定默认路径；
 // enabled=false 时传 null，明确走 tmpfs。
@@ -20,6 +20,13 @@ export function useSandbox(props: any) {
         allowDelete, execMode: execModeRef.current, dockerNetwork: dockerNetworkRef.current,
         unsandboxedAck: allowUnsandboxedRef?.current === true,
       });
+      if (outcome?.status === "needs_confirm") {
+        setSandboxBusyFor(sessionId, agentId, false);
+        setLoadingAgents((prev: any) => ({ ...prev, [agentId]: false }));
+        appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", timestamp: Date.now(), content: `⚠️ 检测到危险/删除类命令，需要你的确认后才会执行。\n命令：${command}\n`, pendingAction: { type: "delete-confirm", command, requestedBy: agentId } });
+        postGroup(sessionId, "system", `危险命令待确认（${agentId}）：${command}`, "approval");
+        return;
+      }
     } catch (error) {
       setSandboxBusyFor(sessionId, agentId, false);
       setLoadingAgents((prev: any) => ({ ...prev, [agentId]: false }));
@@ -40,7 +47,9 @@ export function useSandbox(props: any) {
     const sessionId = sessionIdOverride || activeSession?.id || activeSessionIdRef.current; if (!sessionId) return;
     if (!fromAgent) appendMessage(sessionId, agentId, { role: "user", content: `/run ${command}`, kind: "chat" });
     else postGroup(sessionId, agentId, `请求执行命令：\`${command}\``, "tool_request");
-    if (needsDeleteConfirmation(command)) {
+    let verdict: any = { level: "allow" };
+    try { verdict = await invoke("classify_command", { command }); } catch { /* 后端分类不可用时放行，由 sandbox_exec 兜底 needs_confirm */ }
+    if (verdict?.level === "confirm" || verdict?.level === "blocked") {
       appendMessage(sessionId, agentId, { role: "assistant", kind: "tool", timestamp: Date.now(), content: `⚠️ 检测到危险/删除类命令，需要你的确认后才会执行。\n命令：${command}\n`, pendingAction: { type: "delete-confirm", command, requestedBy: agentId } });
       postGroup(sessionId, "system", `危险命令待确认（${agentId}）：${command}`, "approval");
       return;

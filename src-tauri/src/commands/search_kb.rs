@@ -215,6 +215,15 @@ fn precise_bonus(cat: &str, desc: &str, when: &str, s: &PreciseSignals) -> f64 {
     b
 }
 
+/// 原子写：先写 .tmp 再 rename，避免半写坏档。
+fn write_atomic<P: AsRef<std::path::Path>>(path: P, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn search_kb(app: tauri::AppHandle, query: String) -> Result<Vec<KbItem>, String> {
     let path = app.path().resource_dir().unwrap().join("resources/kb.json");
@@ -265,7 +274,7 @@ pub fn promote_lesson_to_kb(app: tauri::AppHandle, item: KbItem) -> Result<(), S
     if !items.iter().any(|x| x.desc == item.desc && x.cat == item.cat) {
         items.push(item);
         trim_user_kb(&mut items);
-        std::fs::write(&path, serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?)
+        write_atomic(&path, serde_json::to_string_pretty(&items).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
     }
     Ok(())

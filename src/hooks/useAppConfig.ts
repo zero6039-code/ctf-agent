@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import { debounce } from "../utils/debounce";
 import { invoke } from "@tauri-apps/api/core";
 import type { Agent, Session, WorkspaceMount, ExecMode, DockerNetwork } from "../types";
 import { LEADER_PROMPT, WORKER_PROMPT, PROMPT_VERSION } from "../prompts";
@@ -20,6 +21,8 @@ export function useAppConfig(props: ConfigProps) {
   const { agents, setAgents, sessions, setSessions, activeSessionId, setActiveSessionId, workspaceMount, setWorkspaceMount, execMode, setExecMode, dockerNetwork, setDockerNetwork, backupKeys, setBackupKeys, allowUnsandboxed, setAllowUnsandboxed } = props;
   // 幂等落盘：同一份 payload 不重复序列化+加密写盘，避免 React effect 重跑触发 O(n) 写放大
   const lastSavedRef = useRef("");
+  const readyRef = useRef(false);
+  const persistRef = useRef<any>(null);
 
   useEffect(() => {
     (async () => {
@@ -140,6 +143,18 @@ export function useAppConfig(props: ConfigProps) {
       try { localStorage.setItem("ctf_agents_config", JSON.stringify(nextAgents)); } catch {}
     }
   };
+
+  // —— 自动保存：agents/sessions 任意变更后防抖落盘；卸载时 flush ——
+  persistRef.current = persistConfig;
+  const autoSave = useMemo(
+    () => debounce((...a: any[]) => (persistRef.current as any)(...a), 800, 5000),
+    []
+  );
+  useEffect(() => {
+    if (!readyRef.current) return;
+    autoSave(agents, sessions, activeSessionId, workspaceMount, execMode, dockerNetwork, backupKeys, allowUnsandboxed);
+  }, [agents, sessions, activeSessionId, workspaceMount, execMode, dockerNetwork, backupKeys, allowUnsandboxed]);
+  useEffect(() => () => { autoSave.flush(); }, []);
 
   return { persistConfig };
 }

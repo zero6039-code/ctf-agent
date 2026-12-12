@@ -41,6 +41,11 @@ fn emit_tool_calls(app: &AppHandle, agent_id: &str, session_id: &str, tool_calls
     );
 }
 
+pub struct StreamOutcome {
+    pub usage: Option<ApiUsage>,
+    pub finish_reason: Option<String>,
+}
+
 /// 非流式响应：一次性把完整内容作为单个 chunk 发出，再发 tool_calls 与 done。
 pub fn emit_full_completion(
     app: &AppHandle,
@@ -93,6 +98,7 @@ fn handle_event(
     session_id: &str,
     observed_usage: &mut Option<ApiUsage>,
     tool_acc: &mut Vec<ToolCall>,
+    finish_reason: &mut Option<String>,
 ) {
     for line in event.lines() {
         let line = line.trim_end_matches('\r');
@@ -114,6 +120,9 @@ fn handle_event(
         }
 
         if let Some(choice) = api_res.choices.first() {
+            if let Some(r) = choice.finish_reason.as_deref() {
+                if !r.is_empty() { *finish_reason = Some(r.to_string()); }
+            }
             if let Some(tcs) = choice.delta.tool_calls.as_ref() {
                 for tc in tcs {
                     while tool_acc.len() <= tc.index {
@@ -154,11 +163,12 @@ pub async fn stream_chat_completion(
     agent_id: &str,
     session_id: &str,
     res: reqwest::Response,
-) -> Option<ApiUsage> {
+) -> StreamOutcome {
     let mut stream = res.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();
     let mut observed_usage: Option<ApiUsage> = None;
     let mut tool_acc: Vec<ToolCall> = Vec::new();
+    let mut finish_reason: Option<String> = None;
 
     loop {
         // 空闲读超时：120s 无任何帧就中止，防止供应商断网后 Agent 串行锁永不释放。
@@ -175,7 +185,7 @@ pub async fn stream_chat_completion(
             Ok(bytes) => {
                 buffer.extend_from_slice(&bytes);
                 while let Some(event) = take_event(&mut buffer) {
-                    handle_event(&event, app, agent_id, session_id, &mut observed_usage, &mut tool_acc);
+                    handle_event(&event, app, agent_id, session_id, &mut observed_usage, &mut tool_acc, &mut finish_reason);
                 }
             }
             Err(e) => {
@@ -187,10 +197,10 @@ pub async fn stream_chat_completion(
 
     if !buffer.is_empty() {
         let event = String::from_utf8_lossy(&buffer).to_string();
-        handle_event(&event, app, agent_id, session_id, &mut observed_usage, &mut tool_acc);
+        handle_event(&event, app, agent_id, session_id, &mut observed_usage, &mut tool_acc, &mut finish_reason);
     }
 
     emit_tool_calls(app, agent_id, session_id, &tool_acc);
     emit_chunk(app, agent_id, session_id, String::new(), String::new(), true);
-    observed_usage
+    StreamOutcome { usage: observed_usage, finish_reason }
 }

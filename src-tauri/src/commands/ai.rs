@@ -180,7 +180,11 @@ pub async fn call_ai_agent(
     );
 
     if used.stream {
-        return Ok(stream_chat_completion(&app, &agent_id, &session_id, res).await);
+        let __out = stream_chat_completion(&app, &agent_id, &session_id, res).await;
+        if __out.finish_reason.as_deref() == Some("length") {
+            eprintln!("[AI] finish_reason=length: output truncated; raise max_tokens or continue, DO NOT retry original request");
+        }
+        return Ok(__out.usage);
     }
 
     // 非流式：解析完整响应，作为单个 chunk 交给前端，再发 done。
